@@ -58,8 +58,10 @@ function createTaskDragActions() {
     for (const target of targets) target.classList.remove("is-drop-target");
     document.body.append(tray);
   }
-  function scrollBottom(edge) {
-    return gesture ? Math.min(edge, tray.getBoundingClientRect().top - 6) : edge;
+  function bottomScrollStart(edge, threshold) {
+    // Drop actions sit above the scroll edge. Moving toward a button must
+    // not scroll the underlying calendar before the pointer reaches it.
+    return gesture ? Math.max(edge - threshold, tray.getBoundingClientRect().bottom + 6) : edge - threshold;
   }
   const recentKey = () => `indus-ure-recent-task-groups:${state.user?.id || "anonymous"}`;
   function recentGroups() {
@@ -227,5 +229,5 @@ function createTaskDragActions() {
       showNotice("Opravilo je premaknjeno v koš.");
     } catch (error) { showNotice(error.message); }
   }
-  return { show, hit, clear, scrollBottom, canTrash, canGroup, commit, syncEditor, chooseTodo, rememberGroup };
+  return { show, hit, clear, bottomScrollStart, canTrash, canGroup, commit, syncEditor, chooseTodo, rememberGroup };
 }

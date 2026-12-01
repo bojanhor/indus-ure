@@ -1805,7 +1805,7 @@
     #todoDragActions {
       position: fixed;
       inset-inline: 0;
-      bottom: max(12px, env(safe-area-inset-bottom));
+      bottom: max(clamp(78px, 16dvh, 132px), calc(60px + env(safe-area-inset-bottom)));
       margin-inline: auto;
       z-index: 2600;
       display: flex;
@@ -1819,7 +1819,7 @@
       box-shadow: 0 8px 25px #16262e44;
     }
     #todoDragActions[hidden], #todoDragActions [hidden], #todoGroupDropDialog [hidden] { display: none; }
-    #dayTimelineDialog > #todoDragActions { position: absolute; bottom: 12px; }
+    #dayTimelineDialog > #todoDragActions { position: absolute; bottom: clamp(72px, 15dvh, 120px); }
     body.todo-drag-host #app { padding-bottom: var(--todo-drag-space, 0px); }
     #dayTimelineDialog.todo-drag-host .day-timeline-scroll::after {
       content: "";
@@ -1849,6 +1849,7 @@
     #taskGroupForm .modal-grid > *, #taskGroupForm .modal-grid input { min-width: 0; }
     #taskGroupForm input:not([type="checkbox"]) { min-height: 42px; }
     #taskGroupForm .todo-form-option { margin: 0; }
+    #createTaskGroupTodo { justify-self: start; }
     #taskGroupDialog .modal-head-actions svg { width: 19px; height: 19px; }
     .month-group-members .task-group-event-link.urgent { border-left-color: #d93025 !important; }
     .task-group-event-when { display: block; font-variant-numeric: tabular-nums; }
@@ -3562,6 +3563,7 @@
     .search-task-group-header .search-result-open svg { width: 17px; height: 17px; flex-shrink: 0; }
     .search-task-group-members { margin-inline: 12px 6px; padding-inline-start: 8px; border-inline-start: 2px solid var(--line); }
     .search-task-group-members .result:last-child { border-bottom: 0; }
+    .search-section-divider { border: 0; border-top: 1px solid var(--line); margin: 12px 0 6px; }
     .search-result-calendar-drag { touch-action: none; user-select: none; -webkit-user-select: none; }
     .search-result-board-drag { touch-action: none; user-select: none; -webkit-user-select: none; }
     .search-panel.active.search-board-drag-active { position: relative; top: auto; pointer-events: none; }
@@ -6406,6 +6408,7 @@
         <div class="todo-form-date-time-fields" id="taskGroupSchedule" role="group" aria-label="Datum in ura">
           <div id="taskGroupTimeFields" hidden><input id="taskGroupStart" type="hidden" name="start"><input id="taskGroupEnd" type="hidden" name="end"></div>
         </div>
+        <button class="secondary" id="createTaskGroupTodo" type="button" hidden>Dodaj nov dogodek v skupino</button>
       </div>
     </form>
   </dialog>
@@ -6505,6 +6508,7 @@
       <div class="modal-body">
         <input type="hidden" id="todoFormId">
         <p class="todo-meta hidden" id="todoFormDraftNotice">Obnovljen je nedokončan osnutek s te naprave. <button class="secondary" id="discardTodoCreationDraft" type="button">Začni prazno</button></p>
+        <p class="todo-meta" id="todoCreateGroupHint" hidden></p>
         <div class="todo-form-change-notice hidden" id="todoFormChangeNotice" role="status">
           <span id="todoFormChangeNoticeText"></span>
         </div>
@@ -11124,10 +11128,11 @@ function panMonthTodoPointerGesture(drag, event) {
       }
     }
 
-function monthTodoAutoScrollSpeed(position, size, bottom = size) {
+function monthTodoAutoScrollSpeed(position, size, vertical = false) {
       const edge = Math.min(MONTH_TODO_AUTO_SCROLL_EDGE, Math.max(32, size / 3));
       if (position < edge) return -Math.pow((edge - position) / edge, 1.45) * MONTH_TODO_AUTO_SCROLL_MAX_PX_PER_MS;
-      if (position > bottom - edge) return Math.pow(Math.min(1, (position - (bottom - edge)) / edge), 1.45) * MONTH_TODO_AUTO_SCROLL_MAX_PX_PER_MS;
+      const bottomStart = vertical ? taskDragActions.bottomScrollStart(size, edge) : size - edge;
+      if (position > bottomStart) return Math.pow(Math.min(1, (position - bottomStart) / edge), 1.45) * MONTH_TODO_AUTO_SCROLL_MAX_PX_PER_MS;
       return 0;
     }
 function tickMonthTodoPointerDragAutoScroll(timestamp) {
@@ -11136,7 +11141,7 @@ function tickMonthTodoPointerDragAutoScroll(timestamp) {
       const elapsed = Math.min(50, Math.max(0, timestamp - (drag.autoScrollAt || timestamp)));
       drag.autoScrollAt = timestamp;
       const dx = drag.action || drag.actionsOnly ? 0 : monthTodoAutoScrollSpeed(drag.clientX, window.innerWidth) * elapsed;
-      const dy = drag.action || drag.actionsOnly ? 0 : monthTodoAutoScrollSpeed(drag.clientY, window.innerHeight, taskDragActions.scrollBottom(window.innerHeight)) * elapsed;
+      const dy = drag.action || drag.actionsOnly ? 0 : monthTodoAutoScrollSpeed(drag.clientY, window.innerHeight, true) * elapsed;
       if (dx && drag.scrollHost) drag.scrollHost.scrollLeft += dx;
       if (dy) window.scrollBy(0, dy);
       if (dx || dy) updateMonthTodoPointerDragTarget(drag, drag.clientX, drag.clientY);
@@ -12358,9 +12363,9 @@ function dayTimelineDragAutoScrollVelocity(clientY) {
         const proximity = Math.min(1, Math.max(0, (bounds.top + edge - clientY) / edge));
         return -maxSpeed * (0.15 + 0.85 * proximity * proximity);
       }
-      const bottom = taskDragActions.scrollBottom(bounds.bottom);
-      if (clientY > bottom - edge) {
-        const proximity = Math.min(1, Math.max(0, (clientY - (bottom - edge)) / edge));
+      const bottomStart = taskDragActions.bottomScrollStart(bounds.bottom, edge);
+      if (clientY > bottomStart) {
+        const proximity = Math.min(1, Math.max(0, (clientY - bottomStart) / edge));
         return maxSpeed * (0.15 + 0.85 * proximity * proximity);
       }
       return 0;
@@ -13733,7 +13738,7 @@ function todoPointerDragScrollBounds() {
 function todoPointerDragScrollVelocity(clientY) {
       const edge = Math.min(180, Math.max(120, window.innerHeight * 0.18));
       const topDistance = Math.max(0, edge - clientY);
-      const bottomDistance = Math.max(0, clientY - (taskDragActions.scrollBottom(window.innerHeight) - edge));
+      const bottomDistance = Math.max(0, clientY - taskDragActions.bottomScrollStart(window.innerHeight, edge));
       const direction = topDistance ? -1 : bottomDistance ? 1 : 0;
       const proximity = Math.min(1, Math.max(topDistance, bottomDistance) / edge);
       const { currentTop, maxTop } = todoPointerDragScrollBounds();
@@ -14173,6 +14178,8 @@ function renderSearchContent() {
       }
       const panel = $("searchPanel");
       const query = $("clientSearch").value.trim();
+      const previousScroll = panel.dataset.searchQuery === query ? panel.scrollTop : 0;
+      panel.dataset.searchQuery = query;
       panel.innerHTML = "";
       if (!query) {
         panel.classList.remove("active");
@@ -14230,7 +14237,7 @@ function renderSearchContent() {
             <button class="search-result-locate icon-btn" type="button" title="Pokaži v seznamu" aria-label="Pokaži skupino v seznamu: ${escapeHtml(group.title)}">${taskActionIcons.locate}</button>
           </div>`;
         section.querySelector(".search-result-open").onclick = () => {
-          clearClientSearchAndRestoreView(); taskGroupUi.open(group.id);
+          taskGroupUi.open(group.id);
         };
         section.querySelector(".search-result-locate").onclick = () => {
           clearClientSearchAndRestoreView(); taskGroupUi.reveal(group.id);
@@ -14242,6 +14249,7 @@ function renderSearchContent() {
         return children;
       }
       groupMatches.forEach(groupResult);
+      const standalone = [];
       results.forEach((todo) => {
         const item = document.createElement("div");
         item.className = "result";
@@ -14276,7 +14284,6 @@ function renderSearchContent() {
         }
         openButton.addEventListener("click", event => {
           if (Date.now() - lastMonthTodoDragAt < 450) { event.preventDefault(); event.stopPropagation(); return; }
-          clearClientSearchAndRestoreView();
           openTodoDialog(todo);
         });
         item.querySelector(".search-result-locate").addEventListener("click", () => {
@@ -14284,8 +14291,16 @@ function renderSearchContent() {
           revealTodoFromSearch(todo);
         });
         const group = TaskGroups.active(todo) && groupByEvent.get(todoEventId(todo));
-        (group ? groupResult(group) : panel).appendChild(item);
+        if (group) groupResult(group).appendChild(item);
+        else standalone.push(item);
       });
+      if (renderedGroups.size && standalone.length) {
+        const divider = document.createElement("hr");
+        divider.className = "search-section-divider";
+        panel.append(divider);
+      }
+      panel.append(...standalone);
+      panel.scrollTop = previousScroll;
     }
 
 window.addEventListener("resize", () => {

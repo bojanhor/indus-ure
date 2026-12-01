@@ -125,7 +125,7 @@ function creationDraftStorageRecord(draft, { compact = false } = {}) {
     }
 
 function isNewTodoCreationDialog() {
-      return Boolean(state.user?.id && !$("todoFormId").value && !state.todoCreationDraftCommitted && state.todoCreationDraftModeAtOpen !== "project-hours");
+      return Boolean(state.user?.id && !$("todoFormId").value && !state.todoCreateGroupId && !state.todoCreationDraftCommitted && state.todoCreationDraftModeAtOpen !== "project-hours");
     }
 
 function writeTodoCreationDraftFallback(record) {

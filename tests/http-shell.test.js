@@ -272,7 +272,7 @@ test("disketa shrani nov ali obstoječi vpis brez zapiranja modala", async () =>
   assert.match(html, /async function saveTodoFromDialog\(\{ closeAfterSave = true, handover = false \} = \{\}\)/);
   assert.match(html, /async function keepTodoDialogOpenAfterSave\(data, todo, wasCreating\)/);
   assert.match(html, /submitTodoDialog\(\{ closeAfterSave: false \}\);/);
-  assert.match(html, /const backgroundSave = Boolean\(closeAfterSave && !state\.todoHoursSourceId && \$\("todoDialog"\)\.open\);[\s\S]*?if \(closeAfterSave\) \{\s*if \(!backgroundSave\) \$\("todoDialog"\)\.close\(\);/);
+  assert.match(html, /const backgroundSave = Boolean\(closeAfterSave && !state\.todoHoursSourceId && !targetTaskGroupId && \$\("todoDialog"\)\.open\);[\s\S]*?if \(closeAfterSave\) \{\s*if \(!backgroundSave\) \$\("todoDialog"\)\.close\(\);/);
 });
 
 test("ročni filter loči in omogoča razvrščanje nujnih opravil", async () => {

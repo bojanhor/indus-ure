@@ -37,18 +37,31 @@ for (const pointer of ['mouse', 'touch']) test(`${pointer}: search result drops 
       // This tests the date move itself. A separate test reaches the last
       // row while the bottom drop panel is visible.
       await target.evaluate(el => el.scrollIntoView({ block: 'center' }));
-      const from = await result.boundingBox(), to = await target.boundingBox();
+      const from = await result.boundingBox();
       const x = from.x + Math.min(40, from.width / 2), y = from.y + from.height / 2;
-      const tx = to.x + to.width / 2, ty = to.y + to.height - 30;
       const request = page.waitForRequest(r => r.method() === 'PUT' && r.url().endsWith('/api/todos/' + todo.id));
       if (touch) {
         await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-        await page.waitForTimeout(450);
-        await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: tx, y: ty }] });
+      } else {
+        await page.mouse.move(x, y); await page.mouse.down();
+      }
+      await expect(page.locator('#todoDragActions')).toBeVisible();
+      const destination = await target.evaluate(el => {
+        el.scrollIntoView({ block: 'center' });
+        const box = el.getBoundingClientRect();
+        for (const y of [box.y + box.height / 2, box.top + 10, box.bottom - 12]) {
+          for (const x of [box.x + box.width / 2, box.left + 10, box.right - 10]) {
+            if (document.elementFromPoint(x, y)?.closest('.day') === el) return { x, y };
+          }
+        }
+        return null;
+      });
+      expect(destination).not.toBeNull();
+      if (touch) {
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [destination] });
         await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       } else {
-        await page.mouse.move(x, y); await page.mouse.down(); await page.waitForTimeout(450);
-        await page.mouse.move(tx, ty, { steps: 8 }); await page.mouse.up();
+        await page.mouse.move(destination.x, destination.y, { steps: 8 }); await page.mouse.up();
       }
       expect((await request).postDataJSON()).not.toHaveProperty('assigneeIds');
       await expect.poll(() => page.evaluate(async id => (await api('/api/todos/' + id)).todo.date, todo.id)).toBe('2026-10-19');

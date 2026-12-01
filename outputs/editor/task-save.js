@@ -106,6 +106,7 @@ async function saveTodoToServer(todo) {
           resumeTodoLockHeartbeat(requestTodo.id, editLockToken);
           throw error;
         }
+        if (creating && requestTodo.targetTaskGroupId) throw Error("Povezava je prekinjena. Za shranjevanje dogodka v skupino poskusi znova.");
         const localTodo = creating ? { ...requestTodo, id: requestTodo.id || "offline-" + createLocalUuid(), offlinePending: true } : { ...state.todos.find(item => item.id === requestTodo.id), ...requestTodo, offlinePending: true };
         await queueOfflineTodo({ kind: creating ? "create" : "update", todoId: localTodo.id, todo: { ...requestTodo }, baseUpdatedAt: requestTodo.updatedAt || "" });
         if (isCurrentTodoRevision(todoRevision)) {
@@ -225,6 +226,7 @@ async function keepTodoDialogOpenAfterSave(data, todo, wasCreating) {
         return;
       }
       $("todoFormId").value = saved.id;
+      $("todoCreateGroupHint").hidden = true;
       state.todoFormPlanningDates = { date: $("todoFormDate").value, endDate: $("todoFormEndDate").value };
       state.todoCreationDraftCommitted = true;
       state.todoCreationDraftRestored = false;
@@ -332,6 +334,7 @@ async function saveTodoFromDialog({ closeAfterSave = true, handover = false } = 
       const dates = existing && !planningDateEdited && !isHoursEntry
         && (existing.date || !($("todoFormStart").value || $("todoFormEnd").value))
         ? { date: existing.date || "", endDate: existing.endDate || "" } : shownDates;
+      const targetTaskGroupId = !id && state.todoCreateGroupId;
       const todo = {
         ...(existing || {}),
         id: id || undefined,
@@ -339,6 +342,7 @@ async function saveTodoFromDialog({ closeAfterSave = true, handover = false } = 
         end: $("todoFormEnd").value,
         ...dates,
         planningDateEdited,
+        ...(targetTaskGroupId ? { targetTaskGroupId, clientMutationId: state.todoGroupCreateMutationId ||= createLocalUuid() } : {}),
         client: meal ? "" : client?.name || normalizeClientName($("todoFormClient").value),
         clientId: meal ? "" : client?.clientId || client?.id || "",
         title,
@@ -465,7 +469,7 @@ async function saveTodoFromDialog({ closeAfterSave = true, handover = false } = 
       // confirmations have already finished, so the editor can disappear
       // while the small write completes in the background. Project-hour
       // flows retain their completion hand-off until their write is finished.
-      const backgroundSave = Boolean(closeAfterSave && !state.todoHoursSourceId && $("todoDialog").open);
+      const backgroundSave = Boolean(closeAfterSave && !state.todoHoursSourceId && !targetTaskGroupId && $("todoDialog").open);
       if (backgroundSave) {
         state.todoDialogBackgroundSave = true;
         $("todoDialog").close();
@@ -487,7 +491,7 @@ async function saveTodoFromDialog({ closeAfterSave = true, handover = false } = 
       if (state.todoHoursSourceId) state.todoHoursSavedSourceId = state.todoHoursSourceId;
       if (!id) {
         state.todoCreationDraftCommitted = true;
-        await clearTodoCreationDraft();
+        if (!targetTaskGroupId) await clearTodoCreationDraft();
       }
       if (closeAfterSave) {
         if (!backgroundSave) $("todoDialog").close();

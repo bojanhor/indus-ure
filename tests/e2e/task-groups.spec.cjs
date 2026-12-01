@@ -120,8 +120,9 @@ test('add from an open group, verify inherited dates and detach by changing the 
   const day = page.locator(`#calendar .day[data-date="${next}"]`);
   await day.locator('.month-group-toggle').click();
   const groupEvent = day.locator('.month-group-members button').filter({ hasText: 'Samostojno' });
-  await expect(groupEvent).toContainText('26. 11. 2026');
-  await expect(day.locator('.month-group-members button').filter({ hasText: 'Samo Ibro' })).toContainText('20. 11. 2026');
+  await expect(groupEvent).toBeVisible();
+  await expect(day.locator('.month-group-members button').filter({ hasText: 'Samo Ibro' })).toBeVisible();
+  await expect(day.locator('.month-group-members .task-group-event-when')).toHaveCount(0);
   await groupEvent.click();
   await expect(page.locator('#todoFormDate')).toHaveValue(next);
   expect((await api(page, '/api/todos/' + todos.Samostojno.id)).result.todo.date).toBe('');
@@ -131,6 +132,65 @@ test('add from an open group, verify inherited dates and detach by changing the 
   await expect(page.locator('#todoDialog')).toBeHidden();
   expect((await api(page, '/api/task-groups/' + created.id)).result.group.eventIds).not.toContain(todos.Samostojno.assignmentGroupId);
   await expect(page.locator(`.day[data-date="${separate}"] .day-todo`).filter({ hasText: 'Samostojno' })).toBeVisible();
+});
+
+test('create a new event from an existing group and save membership in the same request', async ({ page }) => {
+  const date = '2026-11-25';
+  await login(page);
+  const { result: group } = await api(page, '/api/task-groups', 'POST', { title: 'Skupina za nov dogodek', date });
+  await reload(page);
+  await page.evaluate(id => taskGroupUi.open(id), group.id);
+  const groupDraft = page.locator('#taskGroupForm [name="description"]');
+  await groupDraft.fill('Neshranjen opis skupine');
+  await page.getByRole('button', { name: 'Dodaj nov dogodek v skupino', exact: true }).click();
+  const dialog = page.locator('#todoDialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('#todoCreateGroupHint')).toHaveText('Nov dogodek v skupini: Skupina za nov dogodek');
+  await expect(dialog.locator('#todoCreationTabs')).toBeHidden();
+  await expect(dialog.locator('#todoFormDate')).toHaveValue(date);
+  await dialog.locator('#todoFormTask').fill('Novi član skupine');
+  await dialog.locator('#todoFormAssignees input[value="bojan"]').check();
+  const request = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/api/todos'));
+  await dialog.locator('#saveTodoDialog').click();
+  const payload = (await request).postDataJSON();
+  expect(payload.targetTaskGroupId).toBe(group.id);
+  await expect(dialog).toBeHidden();
+  await expect(groupDraft).toHaveValue('Neshranjen opis skupine');
+  await page.locator('#closeTaskGroup').click();
+  const read = await api(page, '/api/todos');
+  const event = read.result.todos.find(todo => todo.title === 'Novi član skupine');
+  expect(event.date).toBe(date);
+  const { result } = await api(page, '/api/task-groups/' + group.id);
+  expect(result.group.eventIds).toEqual([event.assignmentGroupId]);
+  expect(result.group.dateFollowerIds).toEqual([event.assignmentGroupId]);
+  const retry = await api(page, '/api/todos', 'POST', payload);
+  expect(retry.result.idempotent).toBe(true);
+  expect(retry.result.todos.filter(todo => todo.title === event.title)).toHaveLength(1);
+  const missing = await api(page, '/api/todos', 'POST', { ...payload, clientMutationId: undefined, targetTaskGroupId: 'missing', title: 'Neveljavna skupina' });
+  expect(missing.status).toBe(404);
+  expect((await api(page, '/api/todos')).result.todos.some(todo => todo.title === 'Neveljavna skupina')).toBe(false);
+});
+
+test('search retains the query and separates the group matches from standalone events', async ({ page }) => {
+  await login(page);
+  const todos = await seed(page);
+  const { result: group } = await api(page, '/api/task-groups', 'POST', { title: 'Skupina Samo' });
+  expect((await move(page, todos['Samo Ibro'].id, group.id)).status).toBe(200);
+  await reload(page);
+  const search = page.locator('#clientSearch');
+  const panel = page.locator('#searchPanel');
+  await search.fill('Samo');
+  await expect(panel.locator('.search-task-group-members')).toContainText('Samo Ibro');
+  await expect(panel.locator('.search-task-group + .search-section-divider + .result')).toContainText('Samo Bojan');
+  await panel.getByRole('button', { name: 'Odpri opravilo: Samo Ibro' }).click();
+  await expect(page.locator('#todoFormTask')).toHaveValue('Samo Ibro');
+  await page.locator('#closeTodoDialog').click();
+  await expect(search).toHaveValue('Samo');
+  await expect(panel.getByRole('button', { name: 'Odpri opravilo: Samo Bojan' })).toBeVisible();
+  await panel.getByRole('button', { name: 'Odpri skupino: Skupina Samo' }).click();
+  await expect(page.locator('#taskGroupForm [name="title"]')).toHaveValue('Skupina Samo');
+  await page.locator('#closeTaskGroup').click();
+  await expect(search).toHaveValue('Samo');
 });
 
 test('dated members of an undated group have their own month cards and stay grouped on the board', async ({ page }) => {
@@ -267,7 +327,8 @@ async function drag(page, source, target, pointer) {
   }).toPass({ timeout: 5000 });
   const a = await source.boundingBox(), b = await target.boundingBox();
   const from = { x: a.x + a.width / 2, y: a.y + a.height / 2 };
-  const to = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  // Aim at the visible left side of the row, away from the raised action tray.
+  const to = { x: b.x + Math.min(40, b.width / 3), y: b.y + b.height / 2 };
   if (pointer === 'mouse') {
     await page.mouse.move(from.x, from.y); await page.mouse.down();
     await page.mouse.move(to.x, to.y, { steps: 5 }); await page.mouse.up();
@@ -590,16 +651,24 @@ for (const pointer of ['mouse', 'touch']) test(`${pointer}: search drag joins a 
   await expect(page.locator('#todoFormTask')).toHaveValue('Samo Ibro');
   await page.locator('#closeTodoDialog').click();
   await expect(page.locator('#todoDialog')).toBeHidden();
-  await search.fill('Samo Ibro');
+  await expect(page.locator('body')).not.toHaveClass(/modal-open/);
+  await expect(search).toHaveValue('Samo Ibro');
   const goal = page.locator(`.task-group-card[data-task-group-id="${group.id}"]`);
   const section = page.locator('#todoItems > .todo-item').filter({ has: page.getByRole('button', { name: 'Uredi opravilo: Samostojno', exact: true }) });
   const touch = pointer === 'touch' ? await page.context().newCDPSession(page) : null;
   let requests = 0;
   page.on('request', request => { if (request.method() === 'POST' && request.url().endsWith('/api/todos/reorder')) requests++; });
   async function startDrag() {
-    await result.scrollIntoViewIfNeeded();
-    const box = await result.boundingBox();
-    const from = { x: box.x + 30, y: box.y + Math.min(20, box.height / 2) };
+    let from;
+    await expect(async () => {
+      await result.scrollIntoViewIfNeeded({ timeout: 1500 });
+      from = await result.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const point = { x: box.x + 30, y: box.y + Math.min(20, box.height / 2) };
+        return el.contains(document.elementFromPoint(point.x, point.y)) ? point : null;
+      });
+      expect(from).not.toBeNull();
+    }).toPass({ timeout: 6000 });
     if (touch) await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from] });
     else { await page.mouse.move(from.x, from.y); await page.mouse.down(); }
     await expect(panel).toHaveClass(/search-board-drag-active/);
@@ -608,7 +677,7 @@ for (const pointer of ['mouse', 'touch']) test(`${pointer}: search drag joins a 
   async function drop(loc, placement = 'middle') {
     await loc.evaluate(el => el.scrollIntoView({ block: 'center' }));
     const box = await loc.boundingBox();
-    const to = { x: box.x + box.width / 2, y: box.y + (placement === 'before' ? 8 : box.height / 2) };
+    const to = { x: box.x + Math.min(40, box.width / 3), y: box.y + (placement === 'before' ? 8 : box.height / 2) };
     const response = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/api/todos/reorder'));
     if (touch) {
       await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [to] });

@@ -6716,11 +6716,25 @@ async function handleApi(req, res) {
         sendJson(res, 200, {
           todos: visibleTodosForUser(db, user),
           assignedTo: receipt.assigneeIds.map((id) => publicDirectoryUser(db.users[id])).filter(Boolean),
+          ...(body.targetTaskGroupId ? { taskGroups: taskGroups.visible(db, user) } : {}),
           idempotent: true
         });
         return;
       }
       let todo = cleanTodo(body);
+      let destinationGroup;
+      if (body.targetTaskGroupId) {
+        const entry = typeof body.targetTaskGroupId === "string" && taskGroups.index(db).get(body.targetTaskGroupId);
+        if (!taskGroups.maySeeGroup(entry, user)) {
+          sendJson(res, 404, { error: "Skupina ni več na voljo. Dogodek ni bil ustvarjen." });
+          return;
+        }
+        if (!taskGroups.active(todo)) {
+          sendJson(res, 400, { error: "V skupino lahko dodaš samo aktivno opravilo." });
+          return;
+        }
+        destinationGroup = entry.group;
+      }
       const validation = validateTodo(todo);
       if (validation) {
         sendJson(res, 400, { error: validation });
@@ -6816,6 +6830,12 @@ async function handleApi(req, res) {
         });
         createdTodoIds.push(assignedTodoId);
       });
+      if (destinationGroup) {
+        db.taskGroupMembers = [...(db.taskGroupMembers || []), {
+          id: assignmentGroupId, groupId: destinationGroup.id,
+          inheritDate: taskGroups.followsDate(null, todo, destinationGroup)
+        }];
+      }
       recordTodoChangeNotices(
         db,
         db.todos.filter((item) => createdTodoIds.includes(item.id)),
@@ -6849,6 +6869,7 @@ async function handleApi(req, res) {
       sendJson(res, 200, {
         todos: visibleTodosForUser(db, user),
         assignedTo: assigneeIds.map((id) => publicDirectoryUser(db.users[id])),
+        ...(destinationGroup ? { taskGroups: taskGroups.visible(db, user) } : {}),
         lateTimeEntryReportsQueued: lateTimeEntryReports.length
       });
       return;

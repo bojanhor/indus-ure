@@ -188,7 +188,7 @@ function createTaskGroupUi() {
     title.textContent = todo.title;
     heading.append(calendarTodoWorkers(todo), title);
     row.appendChild(heading);
-    const when = todoDateTimeLabel(calendarProjection(todo));
+    const when = todo.start && todo.end ? `${todo.start}–${todo.end}` : "";
     const client = todoClientCalendarName(todo);
     if (when || client) {
       const meta = document.createElement("span");
@@ -299,6 +299,7 @@ function createTaskGroupUi() {
     if (chooseOwner) fillOwners($("taskGroupOwner"));
     $("taskGroupTitle").textContent = group ? "Uredi skupino" : "Nova skupina";
     $("addTaskGroupMember").hidden = !group || state.offlineMode;
+    $("createTaskGroupTodo").hidden = !group || state.offlineMode;
     $("deleteTaskGroup").hidden = !group;
     for (const key of ["title", "description", "date", "endDate", "start", "end"]) form.elements[key].value = group?.[key] || "";
     if (monthCreation) dateFrom.value = dateTo.value = monthDate;
@@ -341,6 +342,14 @@ function createTaskGroupUi() {
     const group = groups().find(item => item.id === editing?.id);
     if (group && inContext(group)) taskDragActions.chooseTodo(group);
   };
+  $("createTaskGroupTodo").onclick = () => run(async () => {
+    const group = groups().find(item => item.id === editing?.id);
+    if (!group || !inContext(group) || state.offlineMode || saving) return;
+    await openTodoDialog({
+      _skipPersistedDraft: true, _adminCreate: isAdminView(),
+      _createGroupId: group.id, _createGroupTitle: group.title, date: group.date, endDate: group.endDate
+    });
+  });
   $("closeTaskGroup").onclick = () => dialog.close();
   $("deleteTaskGroup").onclick = () => run(async () => {
     if (await showAppConfirm("Razpustim skupino? Dogodki ostanejo med samostojnimi opravili.")) await change("DELETE");

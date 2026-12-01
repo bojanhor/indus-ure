@@ -388,6 +388,21 @@ async function main() {
       const afterTodo = afterDrop.todos.find(todo => todo.id === shared.id);
       for (const key of ["date", "endDate", "start", "end", "syncUser"]) assert.equal(afterTodo[key], shared[key]);
       check("http.group_from_drop_is_atomic_and_keeps_existing_event_schedule");
+      const membershipRequest = { title: "QA created directly in a group", status: "open", targetTaskGroupId: destination.id,
+        assigneeIds: ["bojan", "ibro"], clientMutationId: crypto.randomUUID() };
+      const createGrouped = data => request("/api/todos", { method: "POST", body: JSON.stringify(data) });
+      assert.equal((await createGrouped({ ...membershipRequest, targetTaskGroupId: crypto.randomUUID() })).status, 404);
+      assert.equal((await createGrouped(membershipRequest)).status, 200);
+      const retryGrouped = await createGrouped(membershipRequest);
+      assert.equal(retryGrouped.status, 200);
+      assert.equal((await retryGrouped.json()).idempotent, true);
+      const groupedSnapshot = await other.load();
+      const assignments = groupedSnapshot.todos.filter(todo => todo.title === membershipRequest.title);
+      assert.equal(assignments.length, 2);
+      assert.equal(assignments[0].assignmentGroupId, assignments[1].assignmentGroupId);
+      assert.deepEqual(groupedSnapshot.taskGroupMembers.filter(member => member.id === assignments[0].assignmentGroupId)
+        .map(member => member.groupId), [destination.id]);
+      check("http.create_assignments_and_group_membership_are_atomic_and_idempotent");
     }
     {
       const snap = await store.load();

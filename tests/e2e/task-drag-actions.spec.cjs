@@ -79,7 +79,7 @@ async function search(page) {
 async function groupMembers(page, id) {
   return (await call(page, '/api/task-groups/' + id)).data.group.eventIds;
 }
-test('bottom drop panel leaves the last calendar row reachable during a drag', async ({ page }, info) => {
+test('raised drop panel does not scroll early and leaves the last calendar row reachable', async ({ page }, info) => {
   await page.setViewportSize({ width: 1100, height: 630 });
   const { source } = await seed(page, { undated: true });
   await openMonth(page);
@@ -94,9 +94,15 @@ test('bottom drop panel leaves the last calendar row reachable during a drag', a
   await expect(tray).toBeVisible();
   const trayBox = await tray.boundingBox();
   expect(Math.abs(trayBox.x + trayBox.width / 2 - 550)).toBeLessThan(18);
+  expect(630 - trayBox.y - trayBox.height).toBeGreaterThan(70);
   const initialBottom = (await lastRow.boundingBox()).y + (await lastRow.boundingBox()).height;
-  // Hold the pointer just above the action bar to scroll the underlying month.
+  const initialScroll = await page.evaluate(() => window.scrollY);
+  // Approaching the actions must not already scroll the calendar underneath.
   await page.mouse.move(1010, trayBox.y - 12, { steps: 5 });
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => window.scrollY)).toBe(initialScroll);
+  // Hold the pointer near the actual viewport edge to scroll to the last row.
+  await page.mouse.move(1010, 620, { steps: 5 });
   await expect.poll(async () => {
     const box = await lastRow.boundingBox(); return box.y + box.height;
   }).toBeLessThanOrEqual(Math.min(trayBox.y, initialBottom - 10));

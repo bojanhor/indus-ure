@@ -244,6 +244,10 @@ async function openTodoDialog(todo = {}, { reportNavigationIds = null } = {}) {
       if (!todo.status && todo._noteEntry) todo = { ...todo, status: "note" };
       if (!todo.status && todo._mealEntry) todo = { ...todo, status: "meal" };
       const editing = Boolean(todo.id);
+      state.todoCreateGroupId = !editing ? String(todo._createGroupId || "") : "";
+      state.todoGroupCreateMutationId = "";
+      $("todoCreateGroupHint").hidden = !state.todoCreateGroupId;
+      $("todoCreateGroupHint").textContent = state.todoCreateGroupId ? `Nov dogodek v skupini: ${todo._createGroupTitle || "Skupina"}` : "";
       state.todoCreationDraftCommitted = editing;
       state.todoCreationDraftRestored = Boolean(todo._restoredCreationDraft);
       state.todoCreationDraftModeAtOpen = todoCreationDraftMode(todo);
@@ -277,7 +281,7 @@ async function openTodoDialog(todo = {}, { reportNavigationIds = null } = {}) {
       state.todoCreationTaskStatus = !editing && !moduleValues.timeEntryStatusIds.has(requestedTaskStatus) && !["material", "note"].includes(requestedStatus) ? requestedTaskStatus : "open";
       state.todoDraftSourceProjectTodoId = String(todo.sourceProjectTodoId || "");
       state.todoDraftSourceProjectTitle = String(todo.sourceProjectTitle || sourceProjectDetailsForTodo(todo).source?.title || "").trim().slice(0, 300);
-      const canChooseCreationMode = !editing && !state.todoHoursSourceId;
+      const canChooseCreationMode = !editing && !state.todoHoursSourceId && !state.todoCreateGroupId;
       const creationTabs = $("todoCreationTabs");
       creationTabs.classList.toggle("hidden", !canChooseCreationMode);
       creationTabs.dataset.date = todo.date || "";
@@ -908,6 +912,8 @@ function installTaskCloseBindings1() {
       state.todoDialogPhotos = [];
       state.todoDialogDriveFiles = [];
       state.todoCreationDraftRestored = false;
+      state.todoCreateGroupId = "";
+      state.todoGroupCreateMutationId = "";
     });
 }
 
