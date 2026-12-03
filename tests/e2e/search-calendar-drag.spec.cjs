@@ -24,7 +24,7 @@ for (const pointer of ['mouse', 'touch']) test(`${pointer}: search result drops 
       const result = await api('/api/todos', { method: 'POST', body: JSON.stringify({ title, status: 'open', date, endDate, start, end, assigneeIds: ['bojan', 'ibro'] }) });
       out.push(result.todos.find(t => t.title === title));
     }
-    await loadAll(); state.current = new Date(2026, 9, 1); setView('calendar');
+    await loadAll(); state.current = new Date(2026, 9, 1); state.calendarBrowseMonth = true; setView('calendar');
     return out;
   });
   const touch = pointer === 'touch' ? await page.context().newCDPSession(page) : null;

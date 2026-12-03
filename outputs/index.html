@@ -400,6 +400,16 @@
       min-width: 0;
     }
 
+    /* A sparse month should use the spare height, not leave the empty
+       tracks of the general view to expose a band of the page background. */
+    .main:has(> .calendar-shell:not(.view-hidden)) {
+      display: flex;
+      flex-direction: column;
+      flex: 1 0 auto;
+    }
+
+    .main:has(> .calendar-shell:not(.view-hidden)) > :not(.calendar-shell) { flex-shrink: 0; }
+
     .topbar,
     .panel {
       background: var(--panel);
@@ -1821,6 +1831,11 @@
     #todoDragActions[hidden], #todoDragActions [hidden], #todoGroupDropDialog [hidden] { display: none; }
     #dayTimelineDialog > #todoDragActions { position: absolute; bottom: clamp(72px, 15dvh, 120px); }
     body.todo-drag-host #app { padding-bottom: var(--todo-drag-space, 0px); }
+    /* The extra space goes below the month, not out of the height of its
+       rows. Shrinking them mid-drag would change the date under the pointer. */
+    body.todo-drag-host #app:has(.calendar-shell:not(.view-hidden)) {
+      min-height: calc(100vh + var(--todo-drag-space, 0px));
+    }
     #dayTimelineDialog.todo-drag-host .day-timeline-scroll::after {
       content: "";
       display: block;
@@ -3091,10 +3106,11 @@
       overflow: hidden;
       display: grid;
       grid-template-rows: auto 1fr;
+      flex: 1 0 auto;
     }
 
     .calendar-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 24px; padding: 10px 12px 6px; }
-    .month-grid-viewport { min-width: 0; }
+    .month-grid-viewport { min-width: 0; display: grid; }
     #monthGrid { display: grid; grid-template-rows: auto 1fr; }
     .calendar .day.calendar-empty-week { min-height: 64px; }
     .calendar-worker-filter { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; font-size: 13px; }
@@ -3621,6 +3637,20 @@
     }
 
     dialog::backdrop { background: rgba(17, 24, 28, 0.45); }
+
+    #taskGroupDialog {
+      max-height: calc(var(--editor-viewport-height, 100dvh) - 20px);
+      overflow: visible;
+    }
+    #taskGroupDialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+    #taskGroupDialog[open].visual-viewport-positioned {
+      position: fixed;
+      top: var(--editor-viewport-top, 0px);
+      bottom: auto;
+      margin-block: 10px 0;
+    }
+    #taskGroupDialog > .modal-head { position: relative; border-radius: 10px 10px 0 0; }
+    #taskGroupForm { min-height: 0; overflow: auto; overscroll-behavior: contain; border-radius: 0 0 10px 10px; }
 
     #deletedTodosDialog { width: min(680px, calc(100vw - 26px)); max-height: min(760px, calc(100dvh - 26px)); overflow-y: auto; overscroll-behavior: contain; }
     .deleted-todos-search { display: grid; gap: 6px; margin-bottom: 14px; }
@@ -7413,6 +7443,7 @@ function compactDayTimelineTitle(date) {
 
 const state = {
       current: new Date(),
+      calendarBrowseMonth: false,
       view: "todos",
       entries: [],
       todos: [],
@@ -8723,8 +8754,8 @@ function restoreSessionRecoveryUiState() {
         initializeWorkContext();
       }
 
-      if (isDateKey(snapshot.month)) state.current = parseDate(snapshot.month);
-      state.calendarBrowseMonth = Boolean(snapshot.calendarBrowseMonth);
+      state.calendarBrowseMonth = Boolean(snapshot.calendarBrowseMonth && isDateKey(snapshot.month));
+      state.current = state.calendarBrowseMonth ? parseDate(snapshot.month) : new Date();
       const allowedViews = new Set(["todos", "calendar", "billing", "clients", "report"]);
       state.view = allowedViews.has(snapshot.view) ? snapshot.view : "todos";
       if (!isAdminView() && state.view === "report") state.view = "todos";
@@ -9717,7 +9748,7 @@ function syncEditorViewport() {
       const viewport = window.visualViewport;
       if (!viewport) return;
       const compact = matchMedia("(pointer: coarse)").matches || viewport.height < window.innerHeight - 80;
-      for (const dialog of [$("todoDialog"), $("absenceDialog")].filter(Boolean)) {
+      for (const dialog of [$("todoDialog"), $("absenceDialog"), $("taskGroupDialog")].filter(Boolean)) {
         dialog.classList.toggle("visual-viewport-positioned", compact);
         dialog.style.setProperty("--editor-viewport-height", `${viewport.height}px`);
         dialog.style.setProperty("--editor-viewport-top", `${viewport.offsetTop}px`);
@@ -10554,6 +10585,9 @@ async function checkServerChanges() {
 
 async function autoRefreshSharedData() {
       if (!state.token || !state.user || state.backgroundSessionLoginRequired || document.visibilityState !== "visible" || state.sharedDataRefreshing || uiIsBeingEdited()) return;
+      // The local date can advance even when sync-state returns 304 or the
+      // app has no connection. Keep an already open calendar current anyway.
+      if (state.view === "calendar" && !monthTodoPointerDrag && monthRenderedToday !== dateKey(new Date())) renderMonth();
       state.sharedDataRefreshing = true;
       try {
         if (state.offlineMode) {
@@ -11307,6 +11341,7 @@ function cancelMonthTodoPointerDrag(event) {
       clearMonthTodoPointerDrag();
     }
 let monthAlignmentFrame = 0, weekdayFrame = 0, weekdayOffset = 0;
+let monthRenderedToday = "";
 function alignMonthUntimedRows() {
       // Measure once, then align each bar only across the dates it occupies.
       // Earlier overlapping bars add space only to their own columns.
@@ -11375,6 +11410,9 @@ function renderMonth() {
       });
       if (state.showOrdinaryCalendarTodos) todos.push(...taskGroupUi.calendarCards(state.calendarWorkerIds));
       const todayDate = new Date();
+      const today = dateKey(todayDate);
+      monthRenderedToday = today;
+      if (!state.calendarBrowseMonth) state.current = todayDate;
       $('todayDayNumber').textContent = todayDate.getDate();
       $('todayBtn').setAttribute('aria-label', `Danes, ${todayDate.toLocaleDateString('sl-SI')}`);
 
@@ -11383,7 +11421,6 @@ function renderMonth() {
       $('monthTitle').textContent = `${monthNames[month]} ${year}`;
 
       const first = new Date(year, month, 1);
-      const today = dateKey(todayDate);
       const gridStart = parseDate(CalendarDates.monthWindowStart(dateKey(first), state.calendarBrowseMonth ? "" : today));
       const multiDayLayout = monthMultiDayLayout(todos, gridStart);
       let weekCells = [];
@@ -15293,13 +15330,16 @@ installTaskCreationBindings1();
 
 installWorkerDebtBindings1();
 
-$("calendarViewBtn").addEventListener("click", () => {
-      const firstOpen = !state.calendarOpened;
-      state.calendarOpened = true;
-      if (firstOpen) state.current = new Date();
+function openCurrentCalendar() {
+      state.calendarBrowseMonth = false;
       setView("calendar");
-      if (firstOpen) requestAnimationFrame(() => $("calendar").querySelector(".day.today")?.scrollIntoView({ block: "center", inline: "nearest" }));
-    });
+      requestAnimationFrame(() => {
+        if (state.view === "calendar" && !state.calendarBrowseMonth) {
+          $("calendar").querySelector(".day.today")?.scrollIntoView({ block: "center", inline: "nearest" });
+        }
+      });
+    }
+$("calendarViewBtn").addEventListener("click", openCurrentCalendar);
 $("showInactiveWorkers").addEventListener("change", event => {
       state.showInactiveWorkers = event.target.checked;
       for (const card of $("workerManagementList").querySelectorAll(".inactive")) card.hidden = !state.showInactiveWorkers;
@@ -15467,22 +15507,15 @@ $("clientEditDialog").addEventListener("click", (event) => {
       if (event.target === event.currentTarget) event.currentTarget.close();
     });
 
-$("prevMonth").addEventListener("click", () => {
+function browseCalendarMonth(offset) {
+      const anchor = state.calendarBrowseMonth ? state.current : new Date();
       state.calendarBrowseMonth = true;
-      state.current = new Date(state.current.getFullYear(), state.current.getMonth() - 1, 1);
-      render();
-    });
-$("nextMonth").addEventListener("click", () => {
-      state.calendarBrowseMonth = true;
-      state.current = new Date(state.current.getFullYear(), state.current.getMonth() + 1, 1);
-      render();
-    });
-$("todayBtn").addEventListener("click", () => {
-      state.calendarBrowseMonth = false;
-      state.current = new Date();
-      render();
-      requestAnimationFrame(() => $("calendar").querySelector(".day.today")?.scrollIntoView({ block: "center", inline: "nearest" }));
-    });
+      state.current = new Date(anchor.getFullYear(), anchor.getMonth() + offset, 1);
+      renderMonth();
+    }
+$("prevMonth").addEventListener("click", () => browseCalendarMonth(-1));
+$("nextMonth").addEventListener("click", () => browseCalendarMonth(1));
+$("todayBtn").addEventListener("click", openCurrentCalendar);
 $("dayTimelineZoomOut").addEventListener("click", () => setDayTimelineZoom(state.dayTimelineMinuteHeight / 1.25));
 $("dayTimelineZoomIn").addEventListener("click", () => setDayTimelineZoom(state.dayTimelineMinuteHeight * 1.25));
 $("dayTimelineFit").addEventListener("click", fitDayTimeline);

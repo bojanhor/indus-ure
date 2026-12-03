@@ -27,6 +27,7 @@ test("calendar headers show profile then name on the left and time on the right,
     }
     await refreshAfterWorkerManagement();
     state.current = new Date(2032, 3, 1);
+    state.calendarBrowseMonth = true;
     setWorkContext("admin");
     setView("calendar");
     renderMonth();

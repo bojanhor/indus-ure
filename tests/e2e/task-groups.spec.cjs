@@ -387,6 +387,64 @@ for (const [worker, width] of [['bojan', 1280], ['ibro', 390]]) {
   });
 }
 
+test('a sparse month still fills the screen after creating a group as boss', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 1080 });
+  await login(page);
+  const date = '2032-04-30';
+  await page.evaluate(date => {
+    setWorkContext('admin');
+    state.current = parseDate(date);
+    state.calendarBrowseMonth = true;
+    setView('calendar');
+  }, date);
+  const day = page.locator(`#calendar .day[data-date="${date}"]`);
+  await day.locator('.quick-add').click();
+  await page.locator('#todoCreationGroup').click();
+  await page.locator('#taskGroupForm [name=title]').fill('Kratek mesec');
+  await page.locator('#saveTaskGroup').click();
+  await expect(day.locator('.task-group-cal')).toBeFocused();
+  await expect(page.locator('body')).not.toHaveClass(/\bmodal-open\b/);
+  await expect(page.locator('#calendar > .day')).toHaveCount(42);
+  await page.screenshot({path: info.outputPath('month-after-saving-group.png')});
+  const layout = await page.locator('#calendar').evaluate(calendar => ({
+    bottomGap: innerHeight - calendar.getBoundingClientRect().bottom,
+    documentOverflows: document.scrollingElement.scrollHeight > innerHeight + 1
+  }));
+  expect(layout.bottomGap).toBeLessThanOrEqual(24);
+  expect(layout.documentOverflows).toBe(false);
+});
+
+test('the group form keeps its actions and fields in the keyboard-sized visual viewport', async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page);
+  await page.locator('#calendarViewBtn').click();
+  await page.locator('#calendar .day.today .quick-add').click();
+  await page.locator('#todoCreationGroup').click();
+  const title = page.locator('#taskGroupForm [name=title]');
+  await title.fill('Vnos s tipkovnico');
+  await page.evaluate(() => {
+    // Desktop engines do not raise a virtual keyboard. Reproduce the mobile
+    // condition: layout size unchanged, visual size reduced and shifted.
+    Object.defineProperties(visualViewport, { height: { configurable: true, value: 390 }, offsetTop: { configurable: true, value: 66 } });
+    visualViewport.dispatchEvent(new Event('resize'));
+    visualViewport.dispatchEvent(new Event('scroll'));
+  });
+  await page.screenshot({path: info.outputPath('group-form-visual-viewport.png')});
+  const layout = await page.locator('#taskGroupDialog').evaluate(dialog => {
+    const r = dialog.getBoundingClientRect(), form = dialog.querySelector('form');
+    return { top: r.top, bottom: r.bottom, scrollingInside: form.scrollHeight > form.clientHeight };
+  });
+  expect(layout.top).toBeGreaterThanOrEqual(66);
+  expect(layout.bottom).toBeLessThanOrEqual(456);
+  expect(layout.scrollingInside).toBe(true);
+  const save = page.locator('#saveTaskGroup');
+  const action = await save.boundingBox();
+  await page.locator('#taskGroupForm').evaluate(form => { form.scrollTop = form.scrollHeight; });
+  expect(await save.boundingBox()).toEqual(action);
+  await page.locator('#closeTaskGroup').click();
+  await expect(page.locator('body')).not.toHaveClass(/\bmodal-open\b/);
+});
+
 for (const pointer of ['mouse', 'touch']) test(`${pointer}: drag into and out of a group, preserve priorities, and open a timed group in both calendars`, async ({ page, browserName }, info) => {
   test.skip(pointer === 'touch' && browserName !== 'chromium', 'Trusted touch dispatcher requires Chromium.');
   await page.setViewportSize({ width: pointer === 'touch' ? 390 : 1280, height: 950 });
@@ -413,7 +471,7 @@ for (const pointer of ['mouse', 'touch']) test(`${pointer}: drag into and out of
   await expect(group.locator('.task-group-body')).not.toContainText('Samo Ibro');
   await drag(page, row.locator('.drag-handle'), group.locator('.task-group-toggle'), pointer);
   await expect(group.locator('.task-group-body')).toContainText('Samo Ibro');
-  await page.evaluate(() => { state.current = parseDate('2026-11-20'); setView('calendar'); });
+  await page.evaluate(() => { state.current = parseDate('2026-11-20'); state.calendarBrowseMonth = true; setView('calendar'); });
   const day = page.locator('.day[data-date="2026-11-20"]');
   await expect(day.locator('.day-todo').filter({ hasText: 'Samo Ibro' })).toHaveCount(0);
   await expect(day.locator('.task-group-cal')).toHaveCSS('border-left-color', 'rgb(31, 111, 139)');

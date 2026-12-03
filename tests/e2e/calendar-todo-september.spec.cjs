@@ -37,6 +37,7 @@ test("boss calendar filters external workers, grouped planning and recorded hour
     }
     await refreshAfterWorkerManagement();
     state.current = new Date(2032, 3, 1);
+    state.calendarBrowseMonth = true;
     setWorkContext("admin");
     setView("calendar");
     renderMonth();
@@ -107,7 +108,7 @@ test("boss calendar filters external workers, grouped planning and recorded hour
   await page.waitForFunction(() => !modalHistoryTokens.has($('dayTimelineDialog')) && !modalHistoryIgnoreNextPopstate);
   await page.reload();
   await expect(page.locator("#app")).toBeVisible();
-  await page.evaluate(() => { state.current = new Date(2032, 3, 1); setView("calendar"); renderMonth(); });
+  await page.evaluate(() => { state.current = new Date(2032, 3, 1); state.calendarBrowseMonth = true; setView("calendar"); });
   await expect(page.locator(`#calendarWorkerFilter [data-calendar-worker-id="${external.id}"]`)).toBeChecked();
   await expect(page.locator("#calendarCompletedFilter")).toBeChecked();
   await expect(cards.filter({ hasText: "Bojan planning QA" })).toHaveCount(0);
@@ -123,7 +124,7 @@ test("boss calendar filters external workers, grouped planning and recorded hour
   await expect(cards.filter({ hasText: "Shared planning QA" })).toHaveCount(1);
   await page.waitForLoadState("networkidle");
   await page.reload(); await expect(page.locator("#app")).toBeVisible();
-  await page.evaluate(() => { state.current = new Date(2032, 3, 1); setView("calendar"); renderMonth(); });
+  await page.evaluate(() => { state.current = new Date(2032, 3, 1); state.calendarBrowseMonth = true; setView("calendar"); });
   await expect(page.locator('#calendarWorkerFilter [data-calendar-worker-id="bojan"]')).toBeChecked();
   await expect(page.locator(`#calendarWorkerFilter [data-calendar-worker-id="${external.id}"]`)).toBeChecked();
   await expect(page.locator('#calendarWorkerFilter [data-calendar-worker-id="ibro"]')).not.toBeChecked();
@@ -136,7 +137,7 @@ test("boss calendar filters external workers, grouped planning and recorded hour
   try {
     const workerPage = await context.newPage();
     await login(workerPage, "ibro");
-    await workerPage.evaluate(() => { state.current = new Date(2032, 3, 1); setView("calendar"); renderMonth(); });
+    await workerPage.evaluate(() => { state.current = new Date(2032, 3, 1); state.calendarBrowseMonth = true; setView("calendar"); });
     await expect(workerPage.locator("#calendarWorkerFilter")).toBeHidden();
     await expect(workerPage.locator("#calendar .day-todo").filter({ hasText: "External planning QA" })).toHaveCount(0);
     await expect(workerPage.locator("#calendar .day-todo").filter({ hasText: "Shared planning QA" })).toHaveCount(1);

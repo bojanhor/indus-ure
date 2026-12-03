@@ -110,9 +110,8 @@ test('empty calendar weeks are compact, dense weeks still show all events', asyn
     for (let i = 0; i < 12; i++) {
       await api('/api/todos', { method: 'POST', body: JSON.stringify({ title: 'Month fit QA ' + i, client: 'QA client', assigneeIds: ['bojan'], status: 'open', date: '2026-10-15' }) });
     }
-    await loadAll(); state.current = new Date(2026, 9, 1); state.calendarOpened = true; state.calendarBrowseMonth = true;
+    await loadAll(); state.current = new Date(2026, 9, 1); state.calendarBrowseMonth = true; setView('calendar');
   });
-  await page.locator('#calendarViewBtn').click();
   for (const size of [{ width: 390, height: 844 }, { width: 768, height: 1024 }, { width: 1280, height: 900 }, { width: 844, height: 390 }]) {
     await page.setViewportSize(size);
     await expect(page.locator('#calendar .day')).toHaveCount(42);

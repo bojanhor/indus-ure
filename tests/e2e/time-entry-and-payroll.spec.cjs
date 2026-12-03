@@ -1007,6 +1007,7 @@ test.describe.serial("isolated worker time entry and boss payroll", () => {
       await localLogin(page, "ibro");
       await page.evaluate(() => {
         state.current = new Date(2025, 5, 1);
+        state.calendarBrowseMonth = true;
         setView("calendar");
       });
       await page.reload({ waitUntil: "networkidle" });

@@ -73,7 +73,7 @@ for (const pointer of ['mouse', 'touch']) test(`${pointer}: no ordering dragpads
     const todos = (await api('/api/todos')).todos;
     await api('/api/todos/calendar-order', { method: 'POST', body: JSON.stringify({ sourceId: todos.find(t => t.title === 'QA B').id, targetId: todos.find(t => t.title === 'QA A').id, placement: 'before' }) });
     applyBootstrapSnapshot(await api('/api/bootstrap'));
-    state.current = parseDate(date); state.view = 'calendar'; render();
+    state.current = parseDate(date); state.calendarBrowseMonth = true; setView('calendar');
   }, date);
   const day = page.locator(`.day[data-date="${date}"]`);
   await expect(page.locator('.calendar-order-handle')).toHaveCount(0);

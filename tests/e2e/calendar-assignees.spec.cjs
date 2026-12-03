@@ -20,7 +20,7 @@ async function setup(page, user = 'bojan', context = 'worker:bojan') {
     }) });
     await loadAll();
     if (state.user.role === 'boss') setWorkContext(context);
-    state.current = new Date(2026, 9, 1); state.calendarOpened = true; setView('calendar');
+    state.current = new Date(2026, 9, 1); state.calendarBrowseMonth = true; setView('calendar');
     return result.todos.find(todo => todo.title === 'Shared calendar QA' && todo.syncUser === user).id;
   }, { user, context });
 }
@@ -92,6 +92,8 @@ test('moving a personal month card does not submit or remove coworker assignment
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
   await page.mouse.down();
   await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
+  await expect(target).toHaveClass(/month-drag-target/);
+  expect((await target.boundingBox()).y).toBeCloseTo(to.y, 0);
   await page.mouse.up();
   expect((await request).postDataJSON()).not.toHaveProperty('assigneeIds');
   await expect.poll(() => page.evaluate(async id => (await api('/api/todos/' + id)).todo.date, id)).toBe('2026-10-21');

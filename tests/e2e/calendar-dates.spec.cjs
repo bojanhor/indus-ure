@@ -92,6 +92,53 @@ test('week gutter aligns with all seven days at phone/tablet/desktop sizes', asy
   }
 });
 
+test('an open tab follows today across months just like a fresh tab, without any server changes', async ({ page, context }) => {
+  const firstTime = new Date('2026-11-30T12:00:00+01:00');
+  const secondTime = new Date('2026-12-03T12:00:00+01:00');
+  await page.clock.setFixedTime(firstTime);
+  await page.locator('#calendarViewBtn').click();
+  const days = page.locator('#calendar > .day');
+  await expect(page.locator('#calendar .day.today')).toHaveAttribute('data-date', '2026-11-30');
+  await expect(days.first()).toHaveAttribute('data-date', '2026-11-16');
+  const unchanged = await page.evaluate(() => ({ userId: state.user.id, revision: state.syncRevision }));
+  await page.route('**/api/sync-state', route => route.fulfill({ json: unchanged }));
+
+  const fresh = await context.newPage();
+  try {
+    await fresh.clock.setFixedTime(secondTime);
+    await fresh.goto(app.baseUrl);
+    await expect(fresh.locator('#app')).toBeVisible();
+    await fresh.locator('#calendarViewBtn').click();
+    const actualWeekKeys = p => p.locator('#calendar > .calendar-week-number').evaluateAll(rows => rows.map(row => row.dataset.week));
+    const expectedWeeks = ['2026-W47', '2026-W48', '2026-W49', '2026-W50', '2026-W51', '2026-W52'];
+    expect(await actualWeekKeys(fresh)).toEqual(expectedWeeks);
+
+    await page.clock.setFixedTime(secondTime);
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(days.nth(17)).toHaveClass(/\btoday\b/);
+    await expect(days.last()).toHaveAttribute('data-date', '2026-12-27');
+    await expect(page.locator('#monthTitle')).toHaveText('december 2026');
+    expect(await actualWeekKeys(page)).toEqual(expectedWeeks);
+  } finally { await fresh.close(); }
+});
+
+test('opening Calendar starts at today even if the same tab had browsed another month', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-03T12:00:00+01:00'));
+  await page.locator('#calendarViewBtn').click();
+  await page.locator('#prevMonth').click();
+  const days = page.locator('#calendar > .day');
+  await expect(days.first()).toHaveAttribute('data-date', '2026-10-26');
+  await expect(page.locator('#monthTitle')).toHaveText('november 2026');
+  await page.locator('#todosViewBtn').click();
+  await page.locator('#calendarViewBtn').click();
+  await expect(days.first()).toHaveAttribute('data-date', '2026-11-16');
+  await expect(days.nth(17)).toHaveClass(/\btoday\b/);
+  await expect(days.last()).toHaveAttribute('data-date', '2026-12-27');
+  await page.locator('#prevMonth').click();
+  await page.locator('#calendarViewBtn').click();
+  await expect(days.first()).toHaveAttribute('data-date', '2026-11-16');
+});
+
 test('today is in week three, weekday labels pin on scroll, and arrows can reach the whole month', async ({ page }, info) => {
   await page.clock.setFixedTime(new Date('2026-11-24T12:00:00+01:00'));
   await openMonth(page, '2026-11-01');
