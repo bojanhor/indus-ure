@@ -193,6 +193,52 @@ test('search retains the query and separates the group matches from standalone e
   await expect(search).toHaveValue('Samo');
 });
 
+test('search displays, sorts and filters group members by the same date as the editor', async ({ page }) => {
+  await login(page);
+  const date = '2026-12-04', movedDate = '2026-12-08', ownDate = '2026-11-26';
+  const group = (await api(page, '/api/task-groups', 'POST', { title: 'Skupina z datumom', date })).result;
+  const undatedGroup = (await api(page, '/api/task-groups', 'POST', { title: 'Skupina brez termina' })).result;
+  const add = async (label, destination, date = '') => {
+    const title = 'Termin QA ' + label;
+    const created = await api(page, '/api/todos', 'POST', { title, date, status: 'open', assigneeIds: ['bojan'] });
+    expect(created.status).toBe(200);
+    const task = created.result.todos.find(todo => todo.title === title);
+    expect((await move(page, task.id, destination.id)).status).toBe(200);
+    return task;
+  };
+  const inherited = await add('podedovan', group);
+  const independent = await add('lasten', group, ownDate);
+  const undated = await add('nedatiran', undatedGroup);
+  await reload(page);
+  const panel = page.locator('#searchPanel');
+  const search = page.locator('#clientSearch');
+  const row = todo => panel.getByRole('button', { name: `Odpri opravilo: ${todo.title}`, exact: true });
+  const dateLabel = todo => row(todo).locator('strong');
+  const memberResults = panel.locator(`[data-search-group-id="${group.id}"] .search-task-group-members .search-result-open`);
+  await search.fill('Termin QA');
+  await expect(dateLabel(inherited)).toHaveText('4. 12. 2026');
+  await expect(dateLabel(independent)).toHaveText('26. 11. 2026');
+  await expect(dateLabel(undated)).toHaveText('Brez datuma');
+  await expect(memberResults.first()).toHaveAttribute('aria-label', `Odpri opravilo: ${inherited.title}`);
+  await row(inherited).click();
+  await expect(page.locator('#todoFormDate')).toHaveValue(date);
+  await page.locator('#closeTodoDialog').click();
+
+  const hideDated = panel.getByRole('checkbox', { name: 'Skrij dogodke z datumom' });
+  await hideDated.check();
+  await expect(row(inherited)).toHaveCount(0);
+  await expect(row(independent)).toHaveCount(0);
+  await expect(row(undated)).toBeVisible();
+  await hideDated.uncheck();
+
+  const before = (await api(page, '/api/task-groups/' + group.id)).result.group;
+  expect((await api(page, '/api/task-groups/' + group.id, 'PUT', { ...before, date: movedDate, endDate: movedDate })).status).toBe(200);
+  await reload(page);
+  await expect(dateLabel(inherited)).toHaveText('8. 12. 2026');
+  await expect(dateLabel(independent)).toHaveText('26. 11. 2026');
+  expect((await api(page, '/api/todos/' + inherited.id)).result.todo.date).toBe('');
+});
+
 test('dated members of an undated group have their own month cards and stay grouped on the board', async ({ page }) => {
   const firstDate = '2026-11-20', secondDate = '2026-11-27';
   await login(page);

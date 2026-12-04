@@ -14225,10 +14225,14 @@ function renderSearchContent() {
       }
       syncSearchPanelStickyOffset();
       const needle = normalizeText(query);
-      const matches = contextTodos()
-        .filter((todo) => normalizeText([todoClientSearchText(todo), todo.title, todo.notes, todo.createdByName].join(" ")).includes(needle))
-        .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || todoSort(a, b));
-      const results = matches.filter(todo => (!state.searchHideDated || !todo.date) && (reportTodoIsCompleted(todo)
+      const matchingTodos = contextTodos()
+        .filter((todo) => normalizeText([todoClientSearchText(todo), todo.title, todo.notes, todo.createdByName].join(" ")).includes(needle));
+      // Use the effective schedule (including a group date), while keeping the
+      // original task for editor, permissions and board actions.
+      const schedules = taskGroupUi.projectCalendarTodos(matchingTodos);
+      const matches = matchingTodos.map((todo, index) => ({ todo, schedule: schedules[index] }))
+        .sort((a, b) => String(b.schedule.date || "").localeCompare(String(a.schedule.date || "")) || todoSort(a.schedule, b.schedule));
+      const results = matches.filter(({ todo, schedule }) => (!state.searchHideDated || !schedule.date) && (reportTodoIsCompleted(todo)
         ? state.searchIncludeCompleted : state.searchIncludeOther));
       // Only groups from the authorized/current context participate. Matching
       // the title of a group never widens the query to its unrelated members.
@@ -14287,12 +14291,12 @@ function renderSearchContent() {
       }
       groupMatches.forEach(groupResult);
       const standalone = [];
-      results.forEach((todo) => {
+      results.forEach(({ todo, schedule }) => {
         const item = document.createElement("div");
         item.className = "result";
         item.innerHTML = `
           <button class="search-result-open" type="button" aria-label="Odpri opravilo: ${escapeHtml(todo.title || "Brez naslova")}">
-            <strong>${todo.date ? formatDate(todo.date) : "Brez datuma"}</strong>
+            <strong>${schedule.date ? formatDate(schedule.date) : "Brez datuma"}</strong>
             <span>${escapeHtml(todo.client || "Brez stranke")}</span>
             <span>${escapeHtml(todo.title)}${todo.notes ? `<br><small>${escapeHtml(todo.notes)}</small>` : ""}</span>
             <span class="search-result-status"><span class="todo-chip todo-status-color ${todoStatusClass(todo.status)}">${todoStatus(todo.status).label}</span>${dayTodoSettlementIndicators(todo)}</span>
@@ -14305,7 +14309,7 @@ function renderSearchContent() {
         if (state.view === "calendar" && !todo.imported && !todo.archivedAt && !todo.trashedAt) {
           openButton.classList.add("search-result-calendar-drag");
           openButton.title = "Klikni za urejanje; pridrži in povleci na dan v koledarju. Ura ostane nespremenjena.";
-          openButton.addEventListener("pointerdown", event => beginMonthTodoPointerDrag(event, openButton, taskGroupUi.calendarProjection(todo)));
+          openButton.addEventListener("pointerdown", event => beginMonthTodoPointerDrag(event, openButton, schedule));
           openButton.addEventListener("lostpointercapture", cancelMonthTodoPointerDrag);
           openButton.addEventListener("contextmenu", event => event.preventDefault());
         } else if (state.view === "todos" && TaskGroups.active(todo) && !todo.calendarOnly && todoCanManualReorder(todo)) {
