@@ -7,6 +7,7 @@ function createTaskDragActions() {
   const form = $("todoGroupDropForm");
   const select = $("todoGroupDropChoice");
   const search = $("todoGroupDropSearch");
+  const results = $("todoGroupDropResults");
   const title = $("todoGroupDropName");
   const ownerField = $("todoGroupDropOwner");
   const submit = $("todoGroupDropSave");
@@ -107,55 +108,95 @@ function createTaskDragActions() {
     }
   }
   function updateForm() {
-    const create = selection?.kind === "group" && select.value === NEW_GROUP;
+    const isGroup = selection?.kind === "group";
+    const create = isGroup && select.value === NEW_GROUP;
     const chooseOwner = create && state.user?.role === "boss";
     title.closest("label").hidden = !create;
     title.required = create;
     ownerField.closest("label").hidden = !chooseOwner;
     ownerField.disabled = !chooseOwner;
     submit.textContent = create ? "Ustvari in dodaj" : "Dodaj v skupino";
-    submit.disabled = Boolean(selection?.saving || !select.value);
-    remove.hidden = !(selection?.kind === "group" && selection.fromGroupId);
+    submit.disabled = Boolean(selection?.saving || !(isGroup ? select.value : selection?.selectedTodoId));
+    remove.hidden = !(isGroup && selection.fromGroupId);
     remove.disabled = Boolean(selection?.saving);
+    if (!isGroup) {
+      search.disabled = Boolean(selection?.saving);
+      results.querySelectorAll("button[data-todo-pick]").forEach(button => {
+        button.disabled = Boolean(selection?.saving);
+        button.setAttribute("aria-pressed", String(button.dataset.todoPick === selection?.selectedTodoId));
+      });
+    }
   }
-  function renderChoices(initial = false) {
-    const isGroup = selection.kind === "group";
+  function renderGroupChoices(initial) {
     const old = select.value;
     const needle = normalizeText(search.value);
-    const found = selection.items.filter(item => !needle || normalizeText(item.searchText || item.title).includes(needle))
+    const found = selection.items.filter(item => !needle || normalizeText(item.title).includes(needle))
       .sort((a, b) => a.title.localeCompare(b.title, "sl"));
-    const placeholder = new Option(found.length ? (isGroup ? "Izberi skupino" : "Izberi opravilo") : "Ni zadetkov", "", true, true);
+    const placeholder = new Option(found.length ? "Izberi skupino" : "Ni zadetkov", "", true, true);
     placeholder.disabled = true;
     select.replaceChildren(placeholder);
-    if (isGroup) {
-      const ids = recentGroups();
-      const recent = ids.map(id => found.find(item => item.id === id)).filter(Boolean);
-      const others = found.filter(item => !ids.includes(item.id));
-      for (const [label, items] of [["Nazadnje uporabljene", recent], ["Po abecedi", others]]) {
-        if (!items.length) continue;
-        const options = document.createElement("optgroup");
-        options.label = label;
-        options.append(...items.map(item => new Option(item.title, item.id)));
-        select.append(options);
-      }
-      select.append(new Option("Nova skupina…", NEW_GROUP));
-    } else {
-      select.append(...found.map(item => new Option(item.title + (item.client ? " — " + item.client : ""), item.id)));
+    const ids = recentGroups();
+    const recent = ids.map(id => found.find(item => item.id === id)).filter(Boolean);
+    const others = found.filter(item => !ids.includes(item.id));
+    for (const [label, items] of [["Nazadnje uporabljene", recent], ["Po abecedi", others]]) {
+      if (!items.length) continue;
+      const options = document.createElement("optgroup");
+      options.label = label;
+      options.append(...items.map(item => new Option(item.title, item.id)));
+      select.append(options);
     }
-    if (found.some(item => item.id === old) || (isGroup && old === NEW_GROUP)) select.value = old;
-    else if (initial && isGroup && !selection.items.length) select.value = NEW_GROUP;
+    select.append(new Option("Nova skupina…", NEW_GROUP));
+    if (found.some(item => item.id === old) || old === NEW_GROUP) select.value = old;
+    else if (initial && !selection.items.length) select.value = NEW_GROUP;
+  }
+  function renderTodoChoices() {
+    const needle = normalizeText(search.value.trim());
+    const rows = withClientLookupSnapshot(() => matchingTodoSearchRows(selection.items, needle));
+    if (!rows.some(({ todo }) => todo.id === selection.selectedTodoId)) selection.selectedTodoId = "";
+    results.replaceChildren();
+    if (!rows.length) {
+      const empty = document.createElement("p");
+      empty.className = "todo-meta";
+      empty.textContent = needle ? "Ni zadetkov za to iskanje." : "Ni opravil, ki jih lahko dodaš.";
+      results.append(empty);
+    }
+    for (const { todo, schedule } of rows) {
+      const row = document.createElement("div");
+      row.className = "result";
+      const button = document.createElement("button");
+      button.className = "search-result-open";
+      button.dataset.todoPick = todo.id;
+      button.type = "button";
+      button.setAttribute("aria-label", `Izberi opravilo: ${todo.title || "Brez naslova"}`);
+      button.innerHTML = todoSearchResultContent(todo, schedule);
+      row.append(button);
+      results.append(row);
+    }
+    results.scrollTop = 0;
+  }
+  function renderChoices(initial = false) {
+    if (selection.kind === "group") renderGroupChoices(initial);
+    else renderTodoChoices();
     updateForm();
   }
   function openPicker(next, heading, subject) {
     if (dialog.open) return;
-    selection = { ...next, saving: false };
+    const isGroup = next.kind === "group";
+    selection = { ...next, saving: false, selectedTodoId: "" };
     clearFormValidationError(form);
     form.reset();
     select.replaceChildren();
+    select.closest("label").hidden = !isGroup;
+    select.disabled = !isGroup;
+    search.disabled = false;
+    results.hidden = isGroup;
+    results.replaceChildren();
+    if (isGroup) search.removeAttribute("aria-controls");
+    else search.setAttribute("aria-controls", results.id);
     $("todoGroupDropTitle").textContent = heading;
     $("todoGroupDropEvent").textContent = subject;
-    $("todoGroupDropSearchLabel").textContent = next.kind === "group" ? "Išči skupino" : "Išči opravilo";
-    $("todoGroupDropChoiceLabel").textContent = next.kind === "group" ? "Skupina" : "Opravilo";
+    $("todoGroupDropSearchLabel").textContent = isGroup ? "Išči skupino" : "Išči opravilo";
+    search.placeholder = isGroup ? "" : $("clientSearch").placeholder;
     if (state.user?.role === "boss") taskGroupUi.fillOwners(ownerField);
     renderChoices(true);
     dialog.showModal();
@@ -168,13 +209,17 @@ function createTaskDragActions() {
     openPicker({ kind: "group", todo, fromGroupId, items: groups }, "Dodaj v skupino", todo.title || "Brez naslova");
   }
   function chooseTodo(group) {
-    const items = contextTodos().filter(canGroup).map(todo => ({
-      id: todo.id, todo, title: todo.title || "Brez naslova", client: todoClientCalendarName(todo),
-      searchText: [todo.title, todoClientCalendarName(todo), todo.notes].filter(Boolean).join(" "), fromGroupId: taskGroupUi.currentGroupId(todo)
-    })).filter(item => item.fromGroupId !== group.id);
-    openPicker({ kind: "todo", group, items }, "Dodaj opravilo v skupino", group.title);
+    const items = contextTodos().filter(todo => canGroup(todo) && taskGroupUi.currentGroupId(todo) !== group.id);
+    openPicker({ kind: "todo", group, items }, "Dodaj obstoječe opravilo v skupino", group.title);
   }
   search.addEventListener("input", () => { if (selection && !selection.saving) renderChoices(); });
+  results.addEventListener("click", event => {
+    const button = event.target.closest("button[data-todo-pick]");
+    if (!button || selection?.kind !== "todo" || selection.saving) return;
+    clearFormValidationError(form);
+    selection.selectedTodoId = button.dataset.todoPick;
+    updateForm();
+  });
   select.addEventListener("change", () => {
     clearFormValidationError(form);
     updateForm();
@@ -184,18 +229,19 @@ function createTaskDragActions() {
   $("todoGroupEditorButton").onclick = () => chooseGroup(state.todos.find(todo => todo.id === $("todoFormId").value));
   async function save(removing = false) {
     const current = selection;
-    if (!current || current.saving || (removing ? !current.fromGroupId : !select.value)) return;
-    const option = current.items.find(item => item.id === select.value);
-    const create = select.value === NEW_GROUP;
+    const choice = current?.kind === "todo" ? current.selectedTodoId : select.value;
+    if (!current || current.saving || (removing ? !current.fromGroupId : !choice)) return;
+    const create = choice === NEW_GROUP;
     current.saving = true;
     updateForm();
     try {
       if (current.kind === "todo") {
-        if (!option) return;
-        await moveToGroup(option.todo, { fromGroupId: option.fromGroupId, groupId: current.group.id });
+        const todo = current.items.find(item => item.id === choice);
+        if (!todo) return;
+        await moveToGroup(todo, { groupId: current.group.id });
       } else {
         await moveToGroup(current.todo, {
-          fromGroupId: current.fromGroupId, groupId: removing ? "" : select.value,
+          fromGroupId: current.fromGroupId, groupId: removing ? "" : choice,
           newTitle: !removing && create ? title.value.trim() : undefined, ownerId: ownerField.value
         });
       }

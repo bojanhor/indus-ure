@@ -67,6 +67,7 @@ function createTaskGroupUi() {
   $("setTaskGroupEndDateTomorrow").onclick = () => shiftEndDate(false);
   $("advanceTaskGroupEndDate").onclick = () => shiftEndDate(true);
   $("deleteTaskGroup").innerHTML = taskActionIcons.remove;
+  $("addTaskGroupMember").innerHTML = taskActionIcons.locate;
   let editing = null, dayReturn = null, saving = false;
   let monthCreation = false;
   const run = work => work().catch(error => showNotice(error.message));

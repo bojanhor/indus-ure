@@ -17,6 +17,11 @@ test('multi-day bars repeat profiles and title every Monday, including the last 
       ['QA Sunday to Tuesday', '2026-11-22', '2026-11-24', ['bojan', 'ibro']],
       ['QA Previous month', '2026-10-29', '2026-11-23', ['bojan', 'ibro']]
     ]) await api('/api/todos', { method: 'POST', body: JSON.stringify({ title, status: 'open', date, endDate, assigneeIds, urgent }) });
+    for (const todo of [
+      { title: 'QA Urgent all day', urgent: true },
+      { title: 'QA Urgent timed', urgent: true, start: '08:00', end: '09:00' },
+      { title: 'QA Regular all day' }
+    ]) await api('/api/todos', { method: 'POST', body: JSON.stringify({ status: 'open', date: '2026-11-23', assigneeIds: ['ibro'], ...todo }) });
     await loadAll(); setWorkContext('admin'); setView('calendar');
     state.calendarWorkerIds = null; state.calendarBrowseMonth = true; state.current = parseDate('2026-11-23'); renderMonth();
   });
@@ -41,8 +46,10 @@ test('multi-day bars repeat profiles and title every Monday, including the last 
       // span wraps to the next week, without replacing the status colour.
       const start = segment('2026-11-21', 'QA Saturday to Monday');
       await expect(start).toHaveCSS('border-left-width', '4px');
-      for (const date of ['2026-11-21', '2026-11-22', '2026-11-23']) {
-        const urgent = segment(date, 'QA Saturday to Monday');
+      const singleDay = title => page.locator('.day[data-date="2026-11-23"] .day-todo').filter({ hasText: title });
+      const urgentSingles = [singleDay('QA Urgent all day'), singleDay('QA Urgent timed')];
+      const urgentSegments = ['2026-11-21', '2026-11-22', '2026-11-23'].map(date => segment(date, 'QA Saturday to Monday'));
+      for (const urgent of [...urgentSegments, ...urgentSingles]) {
         await expect(urgent).toHaveAttribute('aria-label', /^Nujno opravilo;/);
         await expect(urgent).toHaveCSS('background-color', 'rgb(225, 225, 225)');
         expect(await urgent.evaluate(el => {
@@ -50,8 +57,13 @@ test('multi-day bars repeat profiles and title every Monday, including the last 
           return [strip.backgroundColor, strip.height];
         })).toEqual(['rgb(217, 48, 37)', '3px']);
       }
-      const regular = segment('2026-11-23', 'QA Sunday to Tuesday');
-      expect(await regular.evaluate(el => getComputedStyle(el, '::before').content)).toBe('none');
+      for (const urgent of urgentSingles) {
+        await expect(urgent).toHaveCSS('border-left-width', '4px');
+        await expect(urgent).toHaveCSS('border-left-color', 'rgb(217, 48, 37)');
+      }
+      for (const regular of [segment('2026-11-23', 'QA Sunday to Tuesday'), singleDay('QA Regular all day')]) {
+        expect(await regular.evaluate(el => getComputedStyle(el, '::before').content)).toBe('none');
+      }
       const monday = segment('2026-11-23', 'QA Saturday to Monday');
       await expect(monday).toHaveClass(/is-span-end/);
       await monday.scrollIntoViewIfNeeded();

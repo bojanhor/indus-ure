@@ -1864,7 +1864,8 @@
     #taskGroupForm .modal-grid > *, #taskGroupForm .modal-grid input { min-width: 0; }
     #taskGroupForm input:not([type="checkbox"]) { min-height: 42px; }
     #taskGroupForm .todo-form-option { margin: 0; }
-    #createTaskGroupTodo { justify-self: start; }
+    #taskGroupDialog > .modal-head { flex-wrap: wrap; }
+    #taskGroupDialog .modal-head-actions { margin-inline-start: auto; }
     #taskGroupDialog .modal-head-actions svg { width: 19px; height: 19px; }
     .month-group-members .task-group-event-link.urgent { border-left-color: #d93025 !important; }
     .task-group-event-when { display: block; font-variant-numeric: tabular-nums; }
@@ -2924,9 +2925,6 @@
       text-decoration: none;
     }
 
-    .day-todo.urgent {
-      border-left-color: #d93025 !important;
-    }
     .day-todo.has-change-notice,
     .day-multiday-event.has-change-notice {
       box-shadow: inset 4px 0 0 #176e37, 0 0 0 2px rgba(47, 154, 87, 0.35);
@@ -2997,9 +2995,11 @@
       border-right-width: 0;
     }
 
-    /* Mark urgency along the whole span, even on a continuation with no
-       title. The overlay leaves the aligned lanes and status colour intact. */
+    /* Both single-day cards and multi-day spans keep their status colour;
+       the urgency strip also runs across continuations without a title. */
+    .day-todo.urgent { overflow: hidden; }
     .day-multiday-event.urgent { position: relative; }
+    .day-todo.urgent::before,
     .day-multiday-event.urgent::before {
       content: "";
       position: absolute;
@@ -3008,6 +3008,7 @@
       background: #d93025;
       pointer-events: none;
     }
+    .day-todo.urgent,
     .day-multiday-event.urgent.is-span-start {
       border-left-width: 4px;
       border-left-color: #d93025 !important;
@@ -3585,6 +3586,33 @@
     .search-result-open:focus-visible strong { color: var(--accent-dark); }
     .search-result-status { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
     .search-result-status .day-todo-settlements { position: static; color: var(--ink); }
+    #todoGroupDropResults.search-panel:not([hidden]) {
+      display: block;
+      min-width: 0;
+      max-height: min(calc(var(--editor-viewport-height, 100dvh) * 0.38), 340px);
+      padding: 0 6px;
+      overscroll-behavior: contain;
+      box-shadow: none;
+    }
+    #todoGroupDropResults .result { grid-template-columns: minmax(0, 1fr); padding: 3px 0; }
+    #todoGroupDropResults .result:last-child { border-bottom: 0; }
+    #todoGroupDropResults .search-result-open {
+      width: 100%;
+      min-height: 44px;
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-areas: "date status" "client status" "title status";
+      gap: 3px 10px;
+      padding: 7px 8px;
+      border-radius: 6px;
+      overflow-wrap: anywhere;
+    }
+    #todoGroupDropResults .search-result-date { grid-area: date; }
+    #todoGroupDropResults .search-result-client { grid-area: client; color: var(--muted); }
+    #todoGroupDropResults .search-result-title { grid-area: title; }
+    #todoGroupDropResults .search-result-status { grid-area: status; }
+    #todoGroupDropResults .search-result-open:hover { background: var(--soft); }
+    #todoGroupDropResults .search-result-open[aria-pressed="true"] { background: #e2eff1; box-shadow: inset 0 0 0 2px var(--accent); }
+    #todoGroupDropResults > p { padding: 0 8px; }
     .search-task-group { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 5px; }
     .search-task-group-header.result { padding: 7px 8px; background: var(--soft); border-radius: 8px; }
     .search-task-group-header .search-result-open { display: flex; flex-wrap: wrap; gap: 5px 10px; overflow-wrap: anywhere; }
@@ -3650,19 +3678,25 @@
 
     dialog::backdrop { background: rgba(17, 24, 28, 0.45); }
 
-    #taskGroupDialog {
+    #taskGroupDialog, #todoGroupDropDialog {
       max-height: calc(var(--editor-viewport-height, 100dvh) - 20px);
       overflow: visible;
     }
-    #taskGroupDialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
-    #taskGroupDialog[open].visual-viewport-positioned {
+    #taskGroupDialog[open], #todoGroupDropDialog[open] {
+      display: grid;
+      grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+    }
+    #taskGroupDialog[open].visual-viewport-positioned, #todoGroupDropDialog[open].visual-viewport-positioned {
       position: fixed;
       top: var(--editor-viewport-top, 0px);
       bottom: auto;
       margin-block: 10px 0;
     }
-    #taskGroupDialog > .modal-head { position: relative; border-radius: 10px 10px 0 0; }
-    #taskGroupForm { min-height: 0; overflow: auto; overscroll-behavior: contain; border-radius: 0 0 10px 10px; }
+    #taskGroupDialog > .modal-head, #todoGroupDropDialog > .modal-head { position: relative; border-radius: 10px 10px 0 0; }
+    #todoGroupDropTitle { white-space: normal; }
+    #todoGroupDropClose { flex: 0 0 auto; }
+    #taskGroupForm, #todoGroupDropForm { min-height: 0; overflow: auto; overscroll-behavior: contain; border-radius: 0 0 10px 10px; }
+    #todoGroupDropForm .modal-body { grid-template-columns: minmax(0, 1fr); }
 
     #deletedTodosDialog { width: min(680px, calc(100vw - 26px)); max-height: min(760px, calc(100dvh - 26px)); overflow-y: auto; overscroll-behavior: contain; }
     .deleted-todos-search { display: grid; gap: 6px; margin-bottom: 14px; }
@@ -6435,7 +6469,8 @@
     <div class="modal-head">
       <h3 id="taskGroupTitle">Nova skupina</h3>
       <div class="modal-head-actions" aria-label="Dejanja skupine">
-        <button class="icon-btn" id="addTaskGroupMember" type="button" aria-label="Dodaj opravilo v skupino" title="Dodaj opravilo v skupino" hidden>+</button>
+        <button class="icon-btn" id="createTaskGroupTodo" type="button" aria-label="Dodaj nov dogodek v skupino" title="Dodaj nov dogodek v skupino" hidden>+</button>
+        <button class="icon-btn" id="addTaskGroupMember" type="button" aria-label="Dodaj obstoječe opravilo v skupino" title="Dodaj obstoječe opravilo v skupino" hidden></button>
         <button class="todo-modal-action danger" id="deleteTaskGroup" type="button" aria-label="Razpusti skupino" title="Razpusti skupino" hidden></button>
         <button class="todo-modal-action primary" id="saveTaskGroup" type="submit" form="taskGroupForm" aria-label="Shrani in zapri" title="Shrani in zapri">&#10003;</button>
         <button class="icon-btn" id="closeTaskGroup" type="button" aria-label="Zapri skupino" title="Zapri skupino">&times;</button>
@@ -6450,7 +6485,6 @@
         <div class="todo-form-date-time-fields" id="taskGroupSchedule" role="group" aria-label="Datum in ura">
           <div id="taskGroupTimeFields" hidden><input id="taskGroupStart" type="hidden" name="start"><input id="taskGroupEnd" type="hidden" name="end"></div>
         </div>
-        <button class="secondary" id="createTaskGroupTodo" type="button" hidden>Dodaj nov dogodek v skupino</button>
       </div>
     </form>
   </dialog>
@@ -7181,7 +7215,8 @@
       <div class="modal-body">
         <strong id="todoGroupDropEvent"></strong>
         <label><span id="todoGroupDropSearchLabel">Išči skupino</span><input type="search" id="todoGroupDropSearch" autocomplete="off"></label>
-        <label><span id="todoGroupDropChoiceLabel">Skupina</span><select id="todoGroupDropChoice" required></select></label>
+        <div class="panel search-panel" id="todoGroupDropResults" role="group" aria-label="Zadetki iskanja opravil" hidden></div>
+        <label>Skupina<select id="todoGroupDropChoice" required></select></label>
         <label hidden>Ime nove skupine<input id="todoGroupDropName" type="text" maxlength="160"></label>
         <label hidden>Lastnik skupine<select id="todoGroupDropOwner"></select></label>
         <div class="actions">
@@ -9760,7 +9795,7 @@ function syncEditorViewport() {
       const viewport = window.visualViewport;
       if (!viewport) return;
       const compact = matchMedia("(pointer: coarse)").matches || viewport.height < window.innerHeight - 80;
-      for (const dialog of [$("todoDialog"), $("absenceDialog"), $("taskGroupDialog")].filter(Boolean)) {
+      for (const dialog of [$("todoDialog"), $("absenceDialog"), $("taskGroupDialog"), $("todoGroupDropDialog")].filter(Boolean)) {
         dialog.classList.toggle("visual-viewport-positioned", compact);
         dialog.style.setProperty("--editor-viewport-height", `${viewport.height}px`);
         dialog.style.setProperty("--editor-viewport-top", `${viewport.offsetTop}px`);
@@ -14216,6 +14251,23 @@ function renderSearch() {
       return withClientLookupSnapshot(renderSearchContent);
     }
 
+function matchingTodoSearchRows(todos, needle) {
+      const matchingTodos = todos.filter(todo => !needle || normalizeText([
+        todoClientSearchText(todo), todo.title, todo.notes, todo.createdByName
+      ].join(" ")).includes(needle));
+      const schedules = taskGroupUi.projectCalendarTodos(matchingTodos);
+      return matchingTodos.map((todo, index) => ({ todo, schedule: schedules[index] }))
+        .sort((a, b) => String(b.schedule.date || "").localeCompare(String(a.schedule.date || "")) || todoSort(a.schedule, b.schedule));
+    }
+
+function todoSearchResultContent(todo, schedule) {
+      return `
+        <strong class="search-result-date">${schedule.date ? formatDate(schedule.date) : "Brez datuma"}</strong>
+        <span class="search-result-client">${escapeHtml(todo.client || "Brez stranke")}</span>
+        <span class="search-result-title">${escapeHtml(todo.title || "Brez naslova")}${todo.notes ? `<br><small>${escapeHtml(todo.notes)}</small>` : ""}</span>
+        <span class="search-result-status"><span class="todo-chip todo-status-color ${todoStatusClass(todo.status)}">${todoStatus(todo.status).label}</span>${dayTodoSettlementIndicators(todo)}</span>`;
+    }
+
 function renderSearchContent() {
       if (monthTodoPointerDrag?.searchScrollHost) {
         if (monthTodoPointerDrag.active || monthTodoPointerDrag.panning) lastMonthTodoDragAt = Date.now();
@@ -14237,13 +14289,9 @@ function renderSearchContent() {
       }
       syncSearchPanelStickyOffset();
       const needle = normalizeText(query);
-      const matchingTodos = contextTodos()
-        .filter((todo) => normalizeText([todoClientSearchText(todo), todo.title, todo.notes, todo.createdByName].join(" ")).includes(needle));
       // Use the effective schedule (including a group date), while keeping the
       // original task for editor, permissions and board actions.
-      const schedules = taskGroupUi.projectCalendarTodos(matchingTodos);
-      const matches = matchingTodos.map((todo, index) => ({ todo, schedule: schedules[index] }))
-        .sort((a, b) => String(b.schedule.date || "").localeCompare(String(a.schedule.date || "")) || todoSort(a.schedule, b.schedule));
+      const matches = matchingTodoSearchRows(contextTodos(), needle);
       const results = matches.filter(({ todo, schedule }) => (!state.searchHideDated || !schedule.date) && (reportTodoIsCompleted(todo)
         ? state.searchIncludeCompleted : state.searchIncludeOther));
       // Only groups from the authorized/current context participate. Matching
@@ -14308,10 +14356,7 @@ function renderSearchContent() {
         item.className = "result";
         item.innerHTML = `
           <button class="search-result-open" type="button" aria-label="Odpri opravilo: ${escapeHtml(todo.title || "Brez naslova")}">
-            <strong>${schedule.date ? formatDate(schedule.date) : "Brez datuma"}</strong>
-            <span>${escapeHtml(todo.client || "Brez stranke")}</span>
-            <span>${escapeHtml(todo.title)}${todo.notes ? `<br><small>${escapeHtml(todo.notes)}</small>` : ""}</span>
-            <span class="search-result-status"><span class="todo-chip todo-status-color ${todoStatusClass(todo.status)}">${todoStatus(todo.status).label}</span>${dayTodoSettlementIndicators(todo)}</span>
+            ${todoSearchResultContent(todo, schedule)}
           </button>
           <button class="search-result-locate icon-btn" type="button" title="Pokaži v seznamu" aria-label="Pokaži v seznamu: ${escapeHtml(todo.title || "Brez naslova")}">
             ${taskActionIcons.locate}

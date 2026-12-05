@@ -99,7 +99,7 @@ test('add from an open group, verify inherited dates and detach by changing the 
   await page.evaluate(id => taskGroupUi.open(id), created.id);
   await page.locator('#addTaskGroupMember').click();
   await page.locator('#todoGroupDropSearch').fill('samostojno');
-  await page.locator('#todoGroupDropChoice').selectOption(todos.Samostojno.id);
+  await page.getByRole('button', { name: 'Izberi opravilo: Samostojno', exact: true }).click();
   await page.locator('#todoGroupDropSave').click();
   await expect(page.locator('#todoGroupDropDialog')).toBeHidden();
   await expect(page.locator('#taskGroupForm [name="title"]')).toHaveValue('Termin preizkus');
@@ -142,7 +142,9 @@ test('create a new event from an existing group and save membership in the same 
   await page.evaluate(id => taskGroupUi.open(id), group.id);
   const groupDraft = page.locator('#taskGroupForm [name="description"]');
   await groupDraft.fill('Neshranjen opis skupine');
-  await page.getByRole('button', { name: 'Dodaj nov dogodek v skupino', exact: true }).click();
+  const addNew = page.locator('#taskGroupDialog .modal-head').getByRole('button', { name: 'Dodaj nov dogodek v skupino', exact: true });
+  await expect(addNew).toHaveText('+');
+  await addNew.click();
   const dialog = page.locator('#todoDialog');
   await expect(dialog).toBeVisible();
   await expect(dialog.locator('#todoCreateGroupHint')).toHaveText('Nov dogodek v skupini: Skupina za nov dogodek');
@@ -169,6 +171,61 @@ test('create a new event from an existing group and save membership in the same 
   const missing = await api(page, '/api/todos', 'POST', { ...payload, clientMutationId: undefined, targetTaskGroupId: 'missing', title: 'Neveljavna skupina' });
   expect(missing.status).toBe(404);
   expect((await api(page, '/api/todos')).result.todos.some(todo => todo.title === 'Neveljavna skupina')).toBe(false);
+});
+
+test('mobile group member picker shows searchable event rows and confirms the selected task', async ({ page }, info) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page);
+  const todos = await seed(page);
+  const source = (await api(page, '/api/task-groups', 'POST', { title: 'Izvorna skupina', date: '2026-12-04' })).result;
+  const target = (await api(page, '/api/task-groups', 'POST', { title: 'Ciljna skupina' })).result;
+  expect((await move(page, todos.Samostojno.id, source.id)).status).toBe(200);
+  expect((await move(page, todos['Samo Bojan'].id, target.id)).status).toBe(200);
+  await reload(page);
+  await page.evaluate(id => taskGroupUi.open(id), target.id);
+  const header = page.locator('#taskGroupDialog .modal-head');
+  const addExisting = header.getByRole('button', { name: 'Dodaj obstoječe opravilo v skupino', exact: true });
+  await expect(addExisting.locator('svg circle')).toHaveCount(1);
+  await expect(header.getByRole('button', { name: 'Dodaj nov dogodek v skupino' })).toBeVisible();
+  await expect(header.getByRole('button', { name: 'Zapri skupino' })).toBeInViewport();
+  await addExisting.tap();
+
+  const picker = page.locator('#todoGroupDropDialog');
+  const results = picker.getByRole('group', { name: 'Zadetki iskanja opravil' });
+  const input = picker.getByRole('searchbox', { name: 'Išči opravilo' });
+  const save = picker.getByRole('button', { name: 'Dodaj v skupino', exact: true });
+  const row = results.getByRole('button', { name: 'Izberi opravilo: Samostojno', exact: true });
+  await expect(picker.locator('select:visible')).toHaveCount(0);
+  await expect(results).toBeVisible();
+  expect(await picker.evaluate(dialog => {
+    const box = dialog.getBoundingClientRect();
+    return ['#todoGroupDropClose', '#todoGroupDropSearch', '#todoGroupDropResults'].every(selector => {
+      const rect = dialog.querySelector(selector).getBoundingClientRect();
+      return rect.left >= box.left && rect.right <= box.right && rect.right <= innerWidth;
+    });
+  })).toBe(true);
+  await expect(row.locator('.search-result-date')).toHaveText('4. 12. 2026');
+  await expect(results).not.toContainText('Samo Bojan');
+  await expect(results).not.toContainText('Ne sodi v skupino');
+  await expect(save).toBeDisabled();
+  await input.fill('skupine preizkus');
+  await expect(row.locator('.search-result-client')).toHaveText('Skupine preizkus');
+  await row.tap();
+  await expect(row).toHaveAttribute('aria-pressed', 'true');
+  await expect(save).toBeEnabled();
+  expect((await api(page, '/api/task-groups/' + target.id)).result.group.eventIds).not.toContain(todos.Samostojno.assignmentGroupId);
+  await input.fill('brez ustreznih zadetkov');
+  await expect(results).toContainText('Ni zadetkov');
+  await expect(save).toBeDisabled();
+  await input.fill('samostojno');
+  await expect(row).toHaveAttribute('aria-pressed', 'false');
+  await row.press('Space');
+  await expect(row).toHaveAttribute('aria-pressed', 'true');
+  await page.screenshot({ path: info.outputPath('group-member-search-mobile.png') });
+  await save.tap();
+  await expect(picker).toBeHidden();
+  await expect(page.locator('#taskGroupDialog')).toBeVisible();
+  expect((await api(page, '/api/task-groups/' + target.id)).result.group.eventIds).toContain(todos.Samostojno.assignmentGroupId);
 });
 
 test('search retains the query and separates the group matches from standalone events', async ({ page }) => {
