@@ -2997,7 +2997,19 @@
       border-right-width: 0;
     }
 
+    /* Mark urgency along the whole span, even on a continuation with no
+       title. The overlay leaves the aligned lanes and status colour intact. */
+    .day-multiday-event.urgent { position: relative; }
+    .day-multiday-event.urgent::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto;
+      height: 3px;
+      background: #d93025;
+      pointer-events: none;
+    }
     .day-multiday-event.urgent.is-span-start {
+      border-left-width: 4px;
       border-left-color: #d93025 !important;
     }
 

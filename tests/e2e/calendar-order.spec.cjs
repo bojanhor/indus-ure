@@ -12,11 +12,11 @@ test('multi-day bars repeat profiles and title every Monday, including the last 
   await page.locator('#localTestLoginBtn').click();
   await expect(page.locator('#app')).toBeVisible();
   await page.evaluate(async () => {
-    for (const [title, date, endDate, assigneeIds] of [
-      ['QA Saturday to Monday', '2026-11-21', '2026-11-23', ['ibro']],
+    for (const [title, date, endDate, assigneeIds, urgent = false] of [
+      ['QA Saturday to Monday', '2026-11-21', '2026-11-23', ['ibro'], true],
       ['QA Sunday to Tuesday', '2026-11-22', '2026-11-24', ['bojan', 'ibro']],
       ['QA Previous month', '2026-10-29', '2026-11-23', ['bojan', 'ibro']]
-    ]) await api('/api/todos', { method: 'POST', body: JSON.stringify({ title, status: 'open', date, endDate, assigneeIds }) });
+    ]) await api('/api/todos', { method: 'POST', body: JSON.stringify({ title, status: 'open', date, endDate, assigneeIds, urgent }) });
     await loadAll(); setWorkContext('admin'); setView('calendar');
     state.calendarWorkerIds = null; state.calendarBrowseMonth = true; state.current = parseDate('2026-11-23'); renderMonth();
   });
@@ -37,6 +37,21 @@ test('multi-day bars repeat profiles and title every Monday, including the last 
       }
       await expect(segment('2026-11-22', 'QA Saturday to Monday')).toBeEmpty();
       await expect(segment('2026-11-24', 'QA Sunday to Tuesday')).toBeEmpty();
+      // The urgent strip stays visible on blank continuations and when the
+      // span wraps to the next week, without replacing the status colour.
+      const start = segment('2026-11-21', 'QA Saturday to Monday');
+      await expect(start).toHaveCSS('border-left-width', '4px');
+      for (const date of ['2026-11-21', '2026-11-22', '2026-11-23']) {
+        const urgent = segment(date, 'QA Saturday to Monday');
+        await expect(urgent).toHaveAttribute('aria-label', /^Nujno opravilo;/);
+        await expect(urgent).toHaveCSS('background-color', 'rgb(225, 225, 225)');
+        expect(await urgent.evaluate(el => {
+          const strip = getComputedStyle(el, '::before');
+          return [strip.backgroundColor, strip.height];
+        })).toEqual(['rgb(217, 48, 37)', '3px']);
+      }
+      const regular = segment('2026-11-23', 'QA Sunday to Tuesday');
+      expect(await regular.evaluate(el => getComputedStyle(el, '::before').content)).toBe('none');
       const monday = segment('2026-11-23', 'QA Saturday to Monday');
       await expect(monday).toHaveClass(/is-span-end/);
       await monday.scrollIntoViewIfNeeded();
