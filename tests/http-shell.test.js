@@ -257,7 +257,7 @@ test("oznaka spremembe je zasebna po prejemniku, vidna v vseh pogledih in nastan
   assert.match(html, /day-todo[\s\S]*?has-change-notice/);
   assert.match(html, /day-timeline-event[\s\S]*?has-change-notice/);
   const serviceWorker = await fs.readFile(path.join(__dirname, "..", "outputs", "service-worker.js"), "utf8");
-  assert.match(serviceWorker, /indus-ure-shell-v10/);
+  assert.match(serviceWorker, /indus-ure-shell-v11/);
 });
 
 test("prehod iz novega dogodka v vpis ur počaka na zaprtje modala", async () => {
@@ -978,7 +978,7 @@ test("spletni zagon ne pokaže zastarele oznake spremembe iz lokalnega predpomni
   assert.match(cachedSnapshot, /state\.todos = \(snapshot\.todos \|\| \[\]\)\.map\(\(todo\) => \{/);
   assert.match(cachedSnapshot, /delete cached\.changeNotice;/);
   assert.match(cachedSnapshot, /delete cached\.changeNoticesByUser;/);
-  assert.match(worker, /const CACHE_NAME = "indus-ure-shell-v10";/);
+  assert.match(worker, /const CACHE_NAME = "indus-ure-shell-v11";/);
 });
 
 test("hitre bližnjice odprejo pravo formo in filter zaključenih opravil ostane ločen po uporabniku", async () => {

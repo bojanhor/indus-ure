@@ -8,7 +8,7 @@ Datirani razdelki spodaj beležijo posamezne izdaje; dejansko aktivno izdajo pok
 Na dnevu z vsaj dvema primernima enodnevnima opraviloma brez ure odpri meni
 »Možnosti dneva« (kazalec nad `⋯` ali dotik) in izberi »Razvrsti opravila«.
 Črta nad ali pod kartico pokaže mesto spusta. Na telefonu poteg pred
-pridržanjem premika koledar; s tipkovnico uporabita ↑/↓ na izbrani kartici.
+pridržanjem premika koledar; na tipkovnici uporabi ↑/↓ na izbrani kartici.
 »Končaj« ali Escape vrne običajne premike. Spust zunaj istega dne, na skupino
 ali na časovni vpis med razvrščanjem nima učinka. Pri navadnem vlečenju se
 še vedno ločeno označita ciljni datum ali dodajanje v skupino.
