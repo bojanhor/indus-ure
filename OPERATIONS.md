@@ -3,6 +3,22 @@
 Za prvo obravnavo incidenta glej [razvijalski priročnik](docs/RAZVIJALSKI-PRIROCNIK.md).
 Datirani razdelki spodaj beležijo posamezne izdaje; dejansko aktivno izdajo pokaže `readlink -f /opt/indus-ure/current` na strežniku.
 
+## Mesečni koledar: ročni vrstni red znotraj dneva
+
+Na dnevu z vsaj dvema primernima enodnevnima opraviloma brez ure odpri meni
+»Možnosti dneva« (kazalec nad `⋯` ali dotik) in izberi »Razvrsti opravila«.
+Črta nad ali pod kartico pokaže mesto spusta. Na telefonu poteg pred
+pridržanjem premika koledar; s tipkovnico uporabita ↑/↓ na izbrani kartici.
+»Končaj« ali Escape vrne običajne premike. Spust zunaj istega dne, na skupino
+ali na časovni vpis med razvrščanjem nima učinka. Pri navadnem vlečenju se
+še vedno ločeno označita ciljni datum ali dodajanje v skupino.
+
+Shrani se samo skupni `calendarOrder`; isti red uporabljata mesečni in dnevni
+pregled. API ohrani mesta opravil, ki niso v vidnem filtru, in preveri pravice
+ter obstoječi zaklep. Datumi, ure, dodelitve, skupine, obračuni in izvozi se s
+sortiranjem ne spreminjajo. Ni migracije. Regresije: `calendar-order.test.js`,
+`month-day-order.spec.cjs` in `task-drag-actions.spec.cjs`.
+
 ## Meje aplikacij in odgovornost
 
 INDUS Ure in INDUS Fakture sta ločeni aplikaciji istega poslovnega lastnika

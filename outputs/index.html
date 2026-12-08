@@ -3258,6 +3258,29 @@
     .unbilled { background: var(--orange); }
     .day-head[role="button"] { cursor: pointer; border-radius: 6px; }
     .day-head[role="button"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .month-day-options { flex: 0 0 26px; width: 26px; height: 28px; padding: 0; border-radius: 6px; background: #e3f0ee; color: var(--accent-dark); font-size: 19px; line-height: 1; }
+    .month-day-options[aria-expanded="true"], .month-day-order-active .month-day-options { color: #fff; background: var(--accent-dark); }
+    @media (hover: hover) and (pointer: fine) {
+      .month-day-options { opacity: 0; }
+      .day:hover .month-day-options, .day:focus-within .month-day-options,
+      .month-day-options[aria-expanded="true"], .month-day-order-active .month-day-options { opacity: 1; }
+    }
+    @media (max-width: 760px) {
+      .day-head.has-month-day-options { grid-template-columns: minmax(0, 1fr) repeat(3, 24px); }
+      .day-head.has-month-day-options :is(.day-edit-hint, .quick-add, .month-day-options) { width: 24px; min-width: 24px; }
+    }
+    .month-day-menu { position: fixed; z-index: 450; display: grid; width: min(218px, calc(100vw - 12px)); padding: 5px; background: #fff; border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 5px 22px #143b3433; }
+    .month-day-menu button { min-height: 42px; padding: 8px; text-align: left; background: transparent; color: var(--ink); }
+    .month-day-menu button:is(:hover, :focus-visible) { background: #e3f0ee; }
+    .month-day-order-status { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 5px 12px; background: #e5f1ee; color: var(--accent-dark); font-size: 13px; }
+    .month-day-order-status button { min-height: 42px; }
+    .month-day-menu[hidden], .month-day-order-status[hidden] { display: none; }
+    .day.month-day-order-active { outline: 2px solid var(--accent-dark); outline-offset: -2px; }
+    .month-day-order-active [data-month-order-id] { cursor: grab; }
+    .day-todo.month-order-before { box-shadow: inset 0 4px var(--accent-dark); }
+    .day-todo.month-order-after { box-shadow: inset 0 -4px var(--accent-dark); }
+    .month-group-drop-target { position: relative; }
+    .month-group-drop-target::after { content: "Dodaj v skupino"; position: absolute; z-index: 1; inset: auto 3px 3px; border-radius: 4px; background: var(--accent-dark); color: #fff; padding: 3px; font-size: 10px; text-align: center; white-space: normal; pointer-events: none; }
 
     #dayTimelineDialog {
       width: min(920px, calc(100vw - 20px));
@@ -6406,6 +6429,10 @@
           <div class="calendar-worker-filter hidden" id="calendarWorkerFilterField">Izvajalci
             <details id="calendarWorkerFilter" class="calendar-worker-picker"><summary aria-label="Izvajalci v koledarju">Vsi izvajalci</summary><div class="calendar-worker-choices"></div></details>
           </div>
+          <div class="month-day-order-status" id="monthDayOrderStatus" hidden>
+            <span role="status">Razvrščanje: <strong id="monthDayOrderDate"></strong> · Premikaj samo opravila brez ure. S tipkovnico uporabi ↑ ali ↓.</span>
+            <button type="button" id="monthDayFinishOrder">Končaj</button>
+          </div>
         </div>
         <div class="month-grid-viewport" id="monthGridViewport"><div id="monthGrid">
         <div class="weekdays" id="monthWeekdays">
@@ -6425,6 +6452,11 @@
   </div>
 
   <div class="offline-sync-notice hidden" id="offlineSyncNotice" role="status"></div>
+
+  <div class="month-day-menu" id="monthDayMenu" role="group" aria-label="Možnosti dneva" hidden>
+    <button type="button" id="monthDayStartOrder">Razvrsti opravila</button>
+    <button type="button" id="monthDayOpenTimeline">Odpri dnevni pregled</button>
+  </div>
 
   <dialog id="reportExportSettingsDialog">
     <form method="dialog">
@@ -10416,6 +10448,8 @@ const taskGroupUi = createTaskGroupUi();
 /* @indus-module:editor/task-drag-actions */
 const taskDragActions = createTaskDragActions();
 /* @indus-module:calendar-order */
+/* @indus-module:editor/month-day-order */
+const monthDayOrder = createMonthDayOrder();
 /* @indus-module:calendar-dates */
 /* @indus-module:editor/absences */
 const absenceUi = createAbsenceUi({ $, state, api, render, escapeHtml, showNotice, showAppConfirm, dateKey, activeWorkerId, closeModalBeforeTransition, openDayTimeline });
@@ -11187,7 +11221,8 @@ function clearMonthTodoPointerDrag() {
       if (drag.autoScrollFrame) cancelAnimationFrame(drag.autoScrollFrame);
       drag.item.classList.remove("month-drag-armed", "month-dragging");
       taskDragActions.clear(drag);
-      drag.targetElement?.classList.remove("month-drag-target");
+      monthDayOrder.clearTarget(drag);
+      drag.targetElement?.classList.remove("month-drag-target", "month-group-drop-target");
       drag.ghostElement?.remove();
       try {
         if (drag.item.hasPointerCapture?.(drag.pointerId)) drag.item.releasePointerCapture(drag.pointerId);
@@ -11221,7 +11256,7 @@ function tickMonthTodoPointerDragAutoScroll(timestamp) {
       if (!drag?.active) return;
       const elapsed = Math.min(50, Math.max(0, timestamp - (drag.autoScrollAt || timestamp)));
       drag.autoScrollAt = timestamp;
-      const dx = drag.action || drag.actionsOnly ? 0 : monthTodoAutoScrollSpeed(drag.clientX, window.innerWidth) * elapsed;
+      const dx = drag.action || drag.actionsOnly || drag.ordering ? 0 : monthTodoAutoScrollSpeed(drag.clientX, window.innerWidth) * elapsed;
       const dy = drag.action || drag.actionsOnly ? 0 : monthTodoAutoScrollSpeed(drag.clientY, window.innerHeight, true) * elapsed;
       if (dx && drag.scrollHost) drag.scrollHost.scrollLeft += dx;
       if (dy) window.scrollBy(0, dy);
@@ -11229,28 +11264,35 @@ function tickMonthTodoPointerDragAutoScroll(timestamp) {
       drag.autoScrollFrame = requestAnimationFrame(tickMonthTodoPointerDragAutoScroll);
     }
 function updateMonthTodoPointerDragTarget(drag, clientX, clientY) {
+      if (drag.ghostElement) {
+        drag.ghostElement.style.left = `${clientX - drag.grabOffsetX}px`;
+        drag.ghostElement.style.top = `${clientY - drag.grabOffsetY}px`;
+      }
+      if (drag.ordering) {
+        monthDayOrder.target(drag, document.elementFromPoint(clientX, clientY), clientY);
+        return;
+      }
       drag.action = taskDragActions.hit(drag, clientX, clientY);
       const hit = drag.action || drag.actionsOnly ? null : document.elementFromPoint(clientX, clientY);
       const group = hit?.closest("[data-calendar-group-id]")
         || hit?.closest(".month-group")?.querySelector("[data-calendar-group-id]");
       drag.targetGroupId = group && taskDragActions.canGroup(drag.todo) ? group.dataset.calendarGroupId : "";
-      const target = group ? (drag.targetGroupId ? group : null) : hit?.closest(".day");
+      const day = hit?.closest(".day");
+      const target = group ? (drag.targetGroupId ? group : null)
+        : (day?.dataset.date === drag.originDate ? null : day);
       const targetDate = String(target?.dataset.date || "");
       if (drag.targetElement !== target) {
-        drag.targetElement?.classList.remove("month-drag-target");
+        drag.targetElement?.classList.remove("month-drag-target", "month-group-drop-target");
         drag.targetElement = target || null;
         drag.targetElement?.classList.add("month-drag-target");
+        if (drag.targetGroupId) drag.targetElement?.classList.add("month-group-drop-target");
       }
       drag.targetDate = targetDate;
-      if (drag.ghostElement) {
-        drag.ghostElement.style.left = `${clientX - drag.grabOffsetX}px`;
-        drag.ghostElement.style.top = `${clientY - drag.grabOffsetY}px`;
-      }
     }
 
 function activateMonthTodoPointerDrag() {
       const drag = monthTodoPointerDrag;
-      if (!drag || drag.active) return;
+      if (!drag || drag.active || drag.panOnly) return;
       drag.holdTimer = 0;
       drag.active = true;
       drag.item.classList.remove("month-drag-armed");
@@ -11263,7 +11305,7 @@ function activateMonthTodoPointerDrag() {
       if (drag.searchScrollHost) drag.grabOffsetX = Math.min(drag.grabOffsetX, 140);
       drag.ghostElement = ghost;
       document.body.append(ghost);
-      taskDragActions.show(drag, drag.todo);
+      if (!drag.ordering) taskDragActions.show(drag, drag.todo);
       try {
         drag.item.setPointerCapture?.(drag.pointerId);
       } catch {
@@ -11279,10 +11321,13 @@ function beginMonthTodoPointerDrag(event, item, todo, originDate = todo.date) {
       if (todo._absence) return;
       if (!event.isPrimary || (event.pointerType === "mouse" && event.button !== 0)) return;
       clearMonthTodoPointerDrag();
+      monthDayOrder.hideMenu();
       const rect = item.getBoundingClientRect();
       const searchScrollHost = item.closest("#searchPanel");
       const actionsOnly = Boolean(searchScrollHost && state.view !== "calendar");
       const scrollHost = item.closest(".calendar-shell") || (searchScrollHost ? document.querySelector(".calendar-shell") : null);
+      const orderDay = monthDayOrder.activeDay();
+      const ordering = Boolean(orderDay && orderDay === originDate && item.dataset.monthOrderId && !searchScrollHost);
       const drag = {
         pointerId: event.pointerId,
         pointerType: event.pointerType,
@@ -11305,6 +11350,8 @@ function beginMonthTodoPointerDrag(event, item, todo, originDate = todo.date) {
         scrollHost,
         searchScrollHost,
         actionsOnly,
+        ordering,
+        panOnly: Boolean(orderDay && !ordering),
         searchScrollTop: searchScrollHost?.scrollTop || 0,
         scrollLeft: scrollHost?.scrollLeft || 0,
         windowScrollX: window.scrollX,
@@ -11317,7 +11364,7 @@ function beginMonthTodoPointerDrag(event, item, todo, originDate = todo.date) {
       item.classList.add("month-drag-armed");
       // Kratek klik mora odpreti opravilo. Vlečenje se začne šele po kratkem
       // pridržanju oziroma pri miški, ko kazalec zares zapusti kartico.
-      drag.holdTimer = window.setTimeout(activateMonthTodoPointerDrag, MONTH_TODO_DRAG_HOLD_MS);
+      if (!drag.panOnly) drag.holdTimer = window.setTimeout(activateMonthTodoPointerDrag, MONTH_TODO_DRAG_HOLD_MS);
     }
 
 function updateMonthTodoPointerDrag(event) {
@@ -11326,7 +11373,9 @@ function updateMonthTodoPointerDrag(event) {
       drag.clientX = event.clientX;
       drag.clientY = event.clientY;
       const distance = Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY);
-      if (drag.panning) {
+      if (drag.panning || (drag.panOnly && distance > MONTH_TODO_DRAG_CANCEL_DISTANCE)) {
+        drag.panning = true;
+        drag.item.classList.remove("month-drag-armed");
         event.preventDefault();
         panMonthTodoPointerGesture(drag, event);
         return;
@@ -11361,11 +11410,16 @@ function finishMonthTodoPointerDrag(event) {
       const targetDate = drag.targetDate;
       const todo = state.todos.find(item => item.id === drag.todo.id) || drag.todo;
       const originDate = drag.originDate || todo.date || targetDate;
+      const orderTargetId = drag.orderTarget?.dataset.monthOrderId, orderPlacement = drag.orderPlacement;
       if (wasPanning) lastMonthTodoDragAt = Date.now();
       if (wasActive || wasPanning) event.preventDefault();
       clearMonthTodoPointerDrag();
       if (!wasActive) return;
       lastMonthTodoDragAt = Date.now();
+      if (drag.ordering) {
+        if (orderTargetId) void monthDayOrder.commit(todo.id, orderTargetId, orderPlacement, originDate);
+        return;
+      }
       if (drag.action || drag.targetGroupId) {
         void taskDragActions.commit(drag.action || "group-card", todo, drag.targetGroupId);
         return;
@@ -11440,8 +11494,10 @@ window.addEventListener("resize", queueMonthAlignment);
 window.visualViewport?.addEventListener("resize", queueMonthAlignment);
 
 function renderMonth() {
+      monthDayOrder.beforeRender();
       renderCalendarWorkerFilter();
       const calendar = $('calendar');
+      if (monthTodoPointerDrag?.item.closest("#calendar")) clearMonthTodoPointerDrag();
       calendar.innerHTML = '';
       const entries = contextEntries().filter(calendarWorkerMatches);
       // Google/ICS select() deliberately projects only the selected worker.
@@ -11490,6 +11546,9 @@ function renderMonth() {
         const day = document.createElement('div');
         day.className = 'day';
         day.dataset.date = key;
+        const dayTodos = todos.filter(todo => todoOccursOnDate(todo, key) && !multiDayLayout.todoIds.has(todo.id) && !monthlyHiddenTodoStatusIds.has(todo.status)).sort(calendarDayTodoSort);
+        const canReorderDay = dayTodos.filter(todo => monthDayOrder.eligible(todo, key)).length >= 2;
+        if (canReorderDay && monthDayOrder.activeDay() === key) day.classList.add("month-day-order-active");
         if (holiday) day.classList.add('is-work-free-holiday');
         if (dayDate.getMonth() !== month) day.classList.add('other');
         if (key === today) day.classList.add('today');
@@ -11532,16 +11591,14 @@ function renderMonth() {
           date: key, _adminCreate: isAdminView(), _monthGroupDate: key
         }).catch(error => showNotice(error.message)));
         head.appendChild(add);
+        monthDayOrder.appendMenu(head, key, canReorderDay);
         day.appendChild(head);
         const singleUntimed = document.createElement('div');
         singleUntimed.className = 'day-single-untimed';
         day.appendChild(singleUntimed);
         appendMonthMultiDayLanes(day, key, Math.floor(i / 7), multiDayLayout);
 
-        todos
-          .filter((todo) => todoOccursOnDate(todo, key) && !multiDayLayout.todoIds.has(todo.id) && !monthlyHiddenTodoStatusIds.has(todo.status))
-          .sort(calendarDayTodoSort)
-          .forEach((todo) => {
+        dayTodos.forEach((todo) => {
             const item = document.createElement('button');
             item.type = 'button';
             const settlementIndicators = dayTodoSettlementIndicators(todo);
@@ -11559,6 +11616,7 @@ function renderMonth() {
             if (todo._taskGroup) item.querySelector(".day-todo-title").insertAdjacentHTML("afterbegin", taskActionIcons.group);
             item.setAttribute('aria-label', `${todo.urgent ? 'Nujno opravilo; ' : ''}${todo.status === 'material' ? 'Dostava materiala' : todoAssigneeNames(todo)}; ${todo.start && todo.end ? `${todo.start}–${todo.end}` : 'Brez ure'}; ${client}; ${title}${changeNotice ? `; ${todoChangeNoticeLabel(todo)}` : ''}`);
             item.addEventListener('pointerdown', (event) => beginMonthTodoPointerDrag(event, item, todo, key));
+            monthDayOrder.markCard(item, todo, key);
             item.addEventListener('lostpointercapture', cancelMonthTodoPointerDrag);
             item.addEventListener('click', (event) => {
               if (Date.now() - lastMonthTodoDragAt < 450) {
@@ -11582,6 +11640,7 @@ function renderMonth() {
           weekCells = [];
         }
       }
+      monthDayOrder.afterRender();
       queueMonthAlignment();
     }
     /* @indus-module:time-entry-editor */
