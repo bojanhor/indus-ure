@@ -12,16 +12,17 @@ test('multi-day bars repeat profiles and title every Monday, including the last 
   await page.locator('#localTestLoginBtn').click();
   await expect(page.locator('#app')).toBeVisible();
   await page.evaluate(async () => {
+    const client = 'Preizkus stranke za pasico';
     for (const [title, date, endDate, assigneeIds, urgent = false] of [
       ['QA Saturday to Monday', '2026-11-21', '2026-11-23', ['ibro'], true],
       ['QA Sunday to Tuesday', '2026-11-22', '2026-11-24', ['bojan', 'ibro']],
       ['QA Previous month', '2026-10-29', '2026-11-23', ['bojan', 'ibro']]
-    ]) await api('/api/todos', { method: 'POST', body: JSON.stringify({ title, status: 'open', date, endDate, assigneeIds, urgent }) });
+    ]) await api('/api/todos', { method: 'POST', body: JSON.stringify({ title, status: 'open', date, endDate, assigneeIds, urgent, client }) });
     for (const todo of [
       { title: 'QA Urgent all day', urgent: true },
       { title: 'QA Urgent timed', urgent: true, start: '08:00', end: '09:00' },
       { title: 'QA Regular all day' }
-    ]) await api('/api/todos', { method: 'POST', body: JSON.stringify({ status: 'open', date: '2026-11-23', assigneeIds: ['ibro'], ...todo }) });
+    ]) await api('/api/todos', { method: 'POST', body: JSON.stringify({ status: 'open', date: '2026-11-23', assigneeIds: ['ibro'], client, ...todo }) });
     await loadAll(); setWorkContext('admin'); setView('calendar');
     state.calendarWorkerIds = null; state.calendarBrowseMonth = true; state.current = parseDate('2026-11-23'); renderMonth();
   });
@@ -47,6 +48,28 @@ test('multi-day bars repeat profiles and title every Monday, including the last 
       const start = segment('2026-11-21', 'QA Saturday to Monday');
       await expect(start).toHaveCSS('border-left-width', '4px');
       const singleDay = title => page.locator('.day[data-date="2026-11-23"] .day-todo').filter({ hasText: title });
+      const regularCard = singleDay('QA Regular all day');
+      const labeledSpan = segment('2026-11-23', 'QA Saturday to Monday');
+      await expect(labeledSpan.locator('.day-multiday-event-client')).toHaveText('Preizkus stranke za pasico');
+      const compareTypography = await Promise.all([regularCard, labeledSpan].map(card => card.evaluate(el => {
+        const [workers, client, title] = ['.day-todo-topline', '.day-todo-client', '.day-todo-title']
+          .map(selector => el.querySelector(selector));
+        const [workersRect, clientRect, titleRect] = [workers, client, title].map(row => row.getBoundingClientRect());
+        return { stacked: workersRect.bottom <= clientRect.top && clientRect.bottom <= titleRect.top,
+          fontSize: getComputedStyle(title).fontSize, clientWeight: getComputedStyle(client).fontWeight };
+      })));
+      expect(compareTypography[0].stacked).toBe(true);
+      expect(compareTypography[1]).toEqual(compareTypography[0]);
+      for (const [dates, title] of [
+        [['2026-11-21', '2026-11-22'], 'QA Saturday to Monday'],
+        [['2026-11-23', '2026-11-24'], 'QA Sunday to Tuesday']
+      ]) {
+        const boxes = () => Promise.all(dates.map(date => segment(date, title).boundingBox()));
+        await expect.poll(async () => {
+          const [left, right] = await boxes();
+          return Math.max(Math.abs(left.y - right.y), Math.abs(left.height - right.height));
+        }).toBeLessThan(1);
+      }
       const urgentSingles = [singleDay('QA Urgent all day'), singleDay('QA Urgent timed')];
       const urgentSegments = ['2026-11-21', '2026-11-22', '2026-11-23'].map(date => segment(date, 'QA Saturday to Monday'));
       for (const urgent of [...urgentSegments, ...urgentSingles]) {

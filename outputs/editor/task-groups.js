@@ -58,14 +58,15 @@ function createTaskGroupUi() {
   $("setTaskGroupDateToday").onclick = () => setStartDate(dateKey(new Date()));
   $("advanceTaskGroupDate").onclick = () => setStartDate(shiftDateKey(dateFrom.value || dateKey(new Date()), 1));
   $("clearTaskGroupDate").onclick = () => setStartDate("", { clearTimes: true });
-  function shiftEndDate(fromEnd) {
+  function setEndDate(value) {
+    if (dateFrom.value && value < dateFrom.value) return showNotice("Datum do ne more biti pred datumom od.");
     if (!dateFrom.value) dateFrom.value = dateKey(new Date());
-    dateTo.value = shiftDateKey((fromEnd && dateTo.value) || dateFrom.value, 1);
+    dateTo.value = value;
     syncSchedule();
     dateTo.focus();
   }
-  $("setTaskGroupEndDateTomorrow").onclick = () => shiftEndDate(false);
-  $("advanceTaskGroupEndDate").onclick = () => shiftEndDate(true);
+  $("setTaskGroupEndDateToday").onclick = () => setEndDate(dateKey(new Date()));
+  $("advanceTaskGroupEndDate").onclick = () => setEndDate(shiftDateKey(dateTo.value || dateFrom.value || dateKey(new Date()), 1));
   $("deleteTaskGroup").innerHTML = taskActionIcons.remove;
   $("addTaskGroupMember").innerHTML = taskActionIcons.locate;
   let editing = null, dayReturn = null, saving = false;
@@ -76,21 +77,29 @@ function createTaskGroupUi() {
   function inContext(group) {
     return isAdminView() || group.ownerId === activeWorkerId() || members(group).length > 0;
   }
-  function card(group) {
-    return TaskGroups.card(group, [...new Set(members(group).flatMap(todoAssigneeIds))]);
+  function card(group, workerIds = null) {
+    const visibleMembers = members(group);
+    return {
+      ...TaskGroups.card(group, [...new Set(visibleMembers.flatMap(todoAssigneeIds))]),
+      // Derived presentation only: never change the group's own priority or order.
+      hasUrgentMember: visibleMembers.some(todo => todo.urgent && calendarWorkerMatchesIds(todo, workerIds))
+    };
   }
   function calendarCards(workerIds) {
-    return groups().filter(group => group.date && inContext(group)).map(card).filter(item => calendarWorkerMatchesIds(item, workerIds));
+    return groups().filter(group => group.date && inContext(group))
+      .map(group => card(group, workerIds)).filter(item => calendarWorkerMatchesIds(item, workerIds));
   }
   function collapseKey() { return `indus-ure:task-groups:${state.user?.id}:${state.workContext}`; }
   function collapsed() {
     try { return new Set(JSON.parse(localStorage.getItem(collapseKey()) || "[]")); } catch { return new Set(); }
   }
   function board(todos) {
-    const groupList = groups().filter(inContext).filter(group => state.todoSortMode !== "manual_undated" || !group.date
-      || todos.some(todo => group.eventIds.includes(todoEventId(todo))));
-    const byEvent = new Map(groupList.flatMap(group => group.eventIds.map(id => [id, group.id])));
-    return { byEvent, groupList, cards: groupList.map(card), childRows: new Map(groupList.map(group => [
+    const visibleGroups = groups().filter(inContext);
+    // Keep membership for hidden groups too, so their tasks don't fall
+    // through into the standalone list just because the group has a date.
+    const byEvent = new Map(visibleGroups.flatMap(group => group.eventIds.map(id => [id, group.id])));
+    const groupList = state.todoSortMode === "manual_undated" ? visibleGroups.filter(group => !group.date) : visibleGroups;
+    return { byEvent, groupList, cards: groupList.map(group => card(group)), childRows: new Map(groupList.map(group => [
       group.id, todos.filter(todo => byEvent.get(todoEventId(todo)) === group.id)
     ])) };
   }
@@ -132,12 +141,13 @@ function createTaskGroupUi() {
     outer.className = "task-group-card";
     outer.dataset.taskGroupId = group.id;
     const head = document.createElement("div");
-    head.className = "todo-item task-group-head";
+    const urgency = taskUrgencyLabel(item);
+    head.className = `todo-item task-group-head${urgency ? " urgent" : ""}`;
     head.dataset.todoId = item.id;
     const count = children.length, ending = count % 100;
     const countText = count + (ending === 1 ? " dogodek" : ending === 2 ? " dogodka" : [3, 4].includes(ending) ? " dogodki" : " dogodkov");
-    const summary = [todoDateTimeLabel(item), item.urgent ? "Nujna skupina" : "", countText,
-      children.some(todo => todo.urgent) ? "Vsebuje nujno" : "", children.some(todoChangeNotice) ? "Spremenjeno" : ""].filter(Boolean).join(" · ");
+    const summary = [todoDateTimeLabel(item), urgency, countText,
+      children.some(todoChangeNotice) ? "Spremenjeno" : ""].filter(Boolean).join(" · ");
     head.innerHTML = `<button class="drag-handle" type="button" aria-label="Povleci skupino">::</button>
       <button type="button" class="task-group-toggle" aria-expanded="${!folded}"><span class="task-group-chevron" aria-hidden="true">${folded ? "▸" : "▾"}</span> ${taskActionIcons.group} <strong>${escapeHtml(group.title)}</strong><small>${escapeHtml(summary)}</small></button>
       <button type="button" class="todo-edit-icon task-group-edit" aria-label="Uredi skupino" title="Uredi skupino">${taskActionIcons.edit}</button>`;
@@ -178,35 +188,8 @@ function createTaskGroupUi() {
     const chosen = new Set(preferred.map(todo => todo.id));
     return [...preferred, ...todos.filter(todo => !chosen.has(todo.id))];
   }
-  function memberRow(todo) {
-    const row = document.createElement("button");
-    row.type = "button";
-    row.className = `task-group-event-link day-all-day-item todo-status-color ${todoStatusClass(todo.status)}${todo.urgent ? " urgent" : ""}`;
-    const heading = document.createElement("span");
-    heading.className = "day-event-heading task-group-event-heading";
-    const title = document.createElement("strong");
-    title.className = "day-timeline-event-title";
-    title.textContent = todo.title;
-    heading.append(calendarTodoWorkers(todo), title);
-    row.appendChild(heading);
-    const when = todo.start && todo.end ? `${todo.start}–${todo.end}` : "";
-    const client = todoClientCalendarName(todo);
-    if (when || client) {
-      const meta = document.createElement("span");
-      meta.className = "day-timeline-event-meta task-group-event-meta";
-      for (const [name, value] of [["when", when], ["client", client]]) {
-        if (!value) continue;
-        const item = document.createElement("span");
-        item.className = "task-group-event-" + name;
-        item.textContent = value;
-        meta.appendChild(item);
-      }
-      row.appendChild(meta);
-    }
-    if (todo.urgent) row.setAttribute("aria-label", ["Nujno", todoAssigneeNames(todo), todo.title, when, client].filter(Boolean).join(", "));
-    return row;
-  }
   const openMonthLists = new Map();
+  const monthDisclosures = new WeakMap();
   function setMonthDisclosure(toggle, panel, title, expanded) {
     const label = `${expanded ? "Skrij" : "Prikaži"} opravila v skupini: ${title}`;
     panel.hidden = !expanded;
@@ -214,12 +197,13 @@ function createTaskGroupUi() {
     toggle.setAttribute("aria-label", label);
     toggle.title = label;
   }
-  function appendMonthCard(host, card, todo, day) {
+  function appendMonthCard(host, card, todo, day, { showToggle = true } = {}) {
     const groupId = todo.groupId;
     const group = groups().find(item => item.id === groupId);
     if (!group) { host.append(card); return; }
     const section = document.createElement("div");
     section.className = "month-group";
+    section.dataset.monthGroupId = groupId;
     const head = document.createElement("div");
     head.className = "month-group-head";
     const toggle = document.createElement("button");
@@ -235,10 +219,13 @@ function createTaskGroupUi() {
     toggle.setAttribute("aria-controls", panel.id);
     function setExpanded(expanded) {
       setMonthDisclosure(toggle, panel, todo.title, expanded);
+      // Continuations without a label only show the toggle while open.
+      toggle.hidden = !showToggle && !expanded;
       if (!expanded || panel.childNodes.length) return;
       const visible = sortedMembers(members(group).filter(item => calendarWorkerMatchesIds(item, state.calendarWorkerIds)));
       for (const item of visible) {
-        const row = memberRow(item);
+        const row = createMonthTodoCard(item);
+        row.classList.add("task-group-event-link");
         row.onclick = () => run(() => openTodoDialog(item));
         panel.append(row);
       }
@@ -249,24 +236,31 @@ function createTaskGroupUi() {
         panel.append(empty);
       }
     }
-    toggle.onclick = () => {
+    function changeExpanded(expanded) {
       const previous = openMonthLists.get(groupId);
-      if (previous && previous !== day) {
+      if (expanded && previous && previous !== day) {
         // A multi-day group can be shown at the start of several weeks.
         // Close the previous list before expanding the new position.
         const previousPanel = $(panelId(previous));
-        const previousToggle = previousPanel?.previousElementSibling?.querySelector(".month-group-toggle");
-        if (previousToggle) setMonthDisclosure(previousToggle, previousPanel, todo.title, false);
+        monthDisclosures.get(previousPanel?.parentElement)?.setExpanded(false);
       }
-      if (previous === day) openMonthLists.delete(groupId);
-      else openMonthLists.set(groupId, day);
-      setExpanded(previous !== day);
+      if (expanded) openMonthLists.set(groupId, day);
+      else if (previous === day) openMonthLists.delete(groupId);
+      setExpanded(expanded);
       queueMonthAlignment();
-    };
+    }
+    toggle.onclick = () => changeExpanded(panel.hidden);
+    monthDisclosures.set(section, { panel, setExpanded, changeExpanded });
     setExpanded(openMonthLists.get(groupId) === day);
     head.append(card, toggle);
     section.append(head, panel);
     host.append(section);
+  }
+  function isMonthListExpanded(section) {
+    return monthDisclosures.get(section)?.panel.hidden === false;
+  }
+  function expandMonthList(section) {
+    if (!isMonthListExpanded(section)) monthDisclosures.get(section)?.changeExpanded(true);
   }
   function restoreDay() {
     if (!dayReturn) return;
@@ -379,5 +373,6 @@ function createTaskGroupUi() {
       render(); saveOfflineSnapshotSoon();
     } finally { finishTodoMutation(); }
   }
-  return { board, header, card, currentGroupId, calendarProjection, projectCalendarTodos, calendarCards, appendMonthCard, moveDate, searchGroups, fillOwners, reveal, open: id => run(() => open(id)), resumeLink };
+  return { board, header, card, currentGroupId, calendarProjection, projectCalendarTodos, calendarCards, appendMonthCard,
+    isMonthListExpanded, expandMonthList, moveDate, searchGroups, fillOwners, reveal, open: id => run(() => open(id)), resumeLink };
 }

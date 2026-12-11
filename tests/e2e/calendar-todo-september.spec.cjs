@@ -146,6 +146,7 @@ test("boss calendar filters external workers, grouped planning and recorded hour
 
 test("mobile weekday labels follow both date fields, shortcuts, clearing and single-day hours", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 8, 29, 12));
   await login(page);
   await page.locator("#newTodoButton").click();
   await page.locator("#todoFormDateTimeSection > summary").click();
@@ -153,10 +154,16 @@ test("mobile weekday labels follow both date fields, shortcuts, clearing and sin
   await page.locator("#todoFormDate").dispatchEvent("change");
   await expect(page.locator("#todoFormDateWeekday")).toHaveText("(pon)");
   await expect(page.locator("#todoFormEndDateWeekday")).toHaveText("(pon)");
-  await page.locator("#setTodoFormEndDateTomorrow").click();
+  await page.locator("#setTodoFormEndDateToday").click();
+  await expect(page.locator("#todoFormEndDate")).toHaveValue("2026-09-29");
   await expect(page.locator("#todoFormEndDateWeekday")).toHaveText("(tor)");
   await page.locator("#advanceTodoFormDate").click();
   await expect(page.locator("#todoFormDateWeekday")).toHaveText("(tor)");
+  await page.locator("#advanceTodoFormDate").click();
+  await page.locator("#advanceTodoFormEndDate").click();
+  await page.locator("#setTodoFormEndDateToday").click();
+  await expect(page.locator("#todoFormDate")).toHaveValue("2026-09-30");
+  await expect(page.locator("#todoFormEndDate")).toHaveValue("2026-10-01");
   await page.locator("#todoFormEndDate").fill("2026-10-25");
   await page.locator("#todoFormEndDate").dispatchEvent("change");
   await expect(page.locator("#todoFormEndDateWeekday")).toHaveText("(ned)");

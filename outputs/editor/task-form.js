@@ -412,7 +412,7 @@ function syncTodoFormDateRangeControls() {
       const endDateField = $('todoFormEndDateField');
       const endDateLocked = Boolean(lockedToOneDay && date);
       endDate.disabled = endDateLocked;
-      $('setTodoFormEndDateTomorrow').disabled = endDateLocked;
+      $('setTodoFormEndDateToday').disabled = endDateLocked;
       $('advanceTodoFormEndDate').disabled = endDateLocked;
       endDateField.classList.toggle('hidden', isMaterialEntry);
       endDateField.classList.toggle('date-range-locked', endDateLocked);
@@ -684,12 +684,16 @@ function installTaskFormBindings1() {
       updateTodoFormLateTimeEntryNotice();
       $("todoFormDate").focus();
     });
-    $("setTodoFormEndDateTomorrow").addEventListener("click", () => {
-      const startDate = $("todoFormDate").value || dateKey(new Date());
-      $("todoFormEndDate").value = shiftDateKey(startDate, 1);
-      $("todoFormEndDate").dataset.auto = "false";
+    $("setTodoFormEndDateToday").addEventListener("click", () => {
+      const today = dateKey(new Date());
+      const startDate = $("todoFormDate"), endDate = $("todoFormEndDate");
+      if (startDate.value > today) return showNotice("Datum do ne more biti pred datumom od.");
+      if (!startDate.value) startDate.value = today;
+      endDate.value = today;
+      endDate.dataset.auto = String(startDate.value === today);
       syncTodoFormDateRangeControls();
-      $("todoFormEndDate").focus();
+      updateTodoFormLateTimeEntryNotice();
+      endDate.focus();
     });
     $("advanceTodoFormEndDate").addEventListener("click", () => {
       const startDate = $("todoFormDate").value || dateKey(new Date());

@@ -42,6 +42,115 @@ async function chooseGroupTime(page, hour, minute) {
   await picker.locator(`[data-time-picker-hour="${hour}"]`).click();
   await picker.locator(`[data-time-picker-minute="${minute}"]`).click();
 }
+test('undated board hides dated groups and their members without flattening undated groups', async ({ page }) => {
+  await login(page);
+  const todos = await seed(page);
+  const dated = (await api(page, '/api/task-groups', 'POST', { title: 'Skupina ima datum', date: '2026-12-10' })).result;
+  const undated = (await api(page, '/api/task-groups', 'POST', { title: 'Skupina je brez datuma' })).result;
+  expect((await move(page, todos.Samostojno.id, dated.id)).status).toBe(200);
+  expect((await move(page, todos['Samo Bojan'].id, undated.id)).status).toBe(200);
+  const untimed = await api(page, '/api/todos', 'POST', {
+    title: 'Naroči kontaktor QA', status: 'open', assigneeIds: ['bojan'], targetTaskGroupId: undated.id
+  });
+  expect(untimed.status).toBe(200);
+  await reload(page);
+  const board = page.locator('#todoItems');
+  const onlyUndated = board.locator(`[data-task-group-id="${undated.id}"]`);
+  await page.locator('#todoSortMode').selectOption('manual_undated');
+  await expect(board).not.toContainText('Skupina ima datum');
+  await expect(board).not.toContainText('Samostojno');
+  await expect(onlyUndated).not.toContainText('Samo Bojan');
+  await expect(onlyUndated).toContainText('Naroči kontaktor QA');
+  await expect(onlyUndated.locator('.todo-ordering-chip')).toHaveCSS('background-color', 'rgb(255, 184, 120)');
+  await page.locator('#todoSortMode').selectOption('manual');
+  await expect(board.locator(`[data-task-group-id="${dated.id}"]`)).toContainText('Samostojno');
+  await expect(onlyUndated).toContainText('Samo Bojan');
+});
+
+test('a visible urgent member marks its group without changing the saved group priority', async ({ page, browser }, info) => {
+  const date = '2026-11-20', monday = '2026-11-23', title = 'Skupina za rdečo oznako';
+  const red = 'rgb(217, 48, 37)';
+  const showMonth = page => page.evaluate(date => {
+    state.current = parseDate(date);
+    state.calendarBrowseMonth = true;
+    setView('calendar');
+  }, date);
+  await login(page);
+  const todos = await seed(page);
+  const { result: created } = await api(page, '/api/task-groups', 'POST', { title, date });
+  const path = '/api/task-groups/' + created.id;
+  const initial = (await api(page, path)).result.group;
+  const headSelector = `#todoItems [data-task-group-id="${created.id}"] .task-group-head`;
+  const monthSelector = `[data-calendar-group-id="${created.id}"]`;
+  expect((await move(page, todos['Samo Bojan'].id, created.id)).status).toBe(200);
+  expect((await move(page, todos['Samo Ibro'].id, created.id)).status).toBe(200);
+  await reload(page);
+  const head = page.locator(headSelector);
+  await expect(head).toHaveCSS('border-left-color', red);
+  await expect(head).toContainText('Skupina vsebuje nujno opravilo');
+  const search = page.locator('#clientSearch');
+  await search.fill(title);
+  await expect(page.locator(`[data-search-group-id="${created.id}"] .search-task-group-header`)).toHaveCSS('border-left-color', red);
+  await page.getByRole('button', { name: 'Zapri iskanje' }).click();
+  await showMonth(page);
+  const monthStart = page.locator(`.day[data-date="${date}"] ${monthSelector}`);
+  await expect(monthStart).toHaveCSS('border-left-color', red);
+  await expect(monthStart).toHaveAttribute('aria-label', /^Skupina vsebuje nujno opravilo;/);
+  await monthStart.scrollIntoViewIfNeeded();
+  const toggle = page.getByRole('button', { name: `Prikaži opravila v skupini: ${title}` });
+  await toggle.click();
+  const panel = page.getByRole('group', { name: `Opravila v skupini: ${title}`, exact: true });
+  const nested = panel.getByRole('button', { name: /Samo Bojan/ });
+  for (const card of [monthStart, nested]) {
+    await expect(card).toHaveCSS('border-left-color', red);
+    expect(await card.evaluate(node => {
+      const stripe = getComputedStyle(node, '::before');
+      return [stripe.backgroundColor, stripe.height];
+    })).toEqual([red, '3px']);
+  }
+  expect(await panel.getByRole('button', { name: /Samo Ibro/ }).evaluate(node => getComputedStyle(node, '::before').content)).toBe('none');
+  await page.screenshot({ path: info.outputPath('month-group-with-urgent-member.png') });
+  await page.evaluate(date => openDayTimeline(date), date);
+  await expect(page.locator('#dayAllDayItems .task-group-cal')).toHaveCSS('border-left-color', red);
+  await page.locator('#closeDayTimeline').click();
+  await expect(page.locator('#dayTimelineDialog')).toBeHidden();
+  await page.evaluate(() => { state.calendarWorkerIds = ['ibro']; renderMonth(); });
+  await expect(monthStart).toBeVisible();
+  await expect(monthStart).not.toHaveClass(/\burgent\b/);
+  await page.evaluate(() => { state.calendarWorkerIds = null; renderMonth(); });
+
+  const workerContext = await browser.newContext({ serviceWorkers: 'block' });
+  try {
+    const worker = await workerContext.newPage();
+    await login(worker, 'ibro');
+    const workerHead = worker.locator(headSelector);
+    await expect(workerHead).toBeVisible();
+    await expect(workerHead).not.toHaveClass(/\burgent\b/);
+    await showMonth(worker);
+    await expect(worker.locator(monthSelector)).toBeVisible();
+    await expect(worker.locator(monthSelector)).not.toHaveClass(/\burgent\b/);
+  } finally { await workerContext.close(); }
+
+  const stored = (await api(page, path)).result.group;
+  expect(stored).toMatchObject({ urgent: false, sharedManualBucket: initial.sharedManualBucket });
+  expect((await api(page, path, 'PUT', { ...stored, endDate: monday })).status).toBe(200);
+  await reload(page);
+  await expect(monthStart).toHaveClass(/\bis-span-start\b/);
+  const span = page.locator(`.day[data-date="${monday}"] ${monthSelector}`);
+  await expect(span).toHaveClass(/\burgent\b/);
+  expect(await span.evaluate(node => getComputedStyle(node, '::before').backgroundColor)).toBe(red);
+  expect((await move(page, todos['Samo Bojan'].id, '', created.id)).status).toBe(200);
+  await reload(page);
+  await expect(monthStart).toBeVisible();
+  await expect(monthStart).not.toHaveClass(/\burgent\b/);
+  const withoutUrgent = (await api(page, path)).result.group;
+  expect(withoutUrgent.urgent).toBe(false);
+  expect((await api(page, path, 'PUT', { ...withoutUrgent, urgent: true })).status).toBe(200);
+  await reload(page);
+  await expect(monthStart).toHaveCSS('border-left-color', red);
+  await expect(monthStart).toHaveAttribute('aria-label', /^Nujna skupina;/);
+});
+
 test('chooser remembers five groups, keeps editor changes and lets the boss choose a group owner', async ({ page, context }) => {
   await login(page);
   const todos = await seed(page);
@@ -122,7 +231,7 @@ test('add from an open group, verify inherited dates and detach by changing the 
   const groupEvent = day.locator('.month-group-members button').filter({ hasText: 'Samostojno' });
   await expect(groupEvent).toBeVisible();
   await expect(day.locator('.month-group-members button').filter({ hasText: 'Samo Ibro' })).toBeVisible();
-  await expect(day.locator('.month-group-members .task-group-event-when')).toHaveCount(0);
+  await expect(day.locator('.month-group-members .day-todo-time-part')).toHaveCount(0);
   await groupEvent.click();
   await expect(page.locator('#todoFormDate')).toHaveValue(next);
   expect((await api(page, '/api/todos/' + todos.Samostojno.id)).result.todo.date).toBe('');
@@ -222,9 +331,22 @@ test('mobile group member picker shows searchable event rows and confirms the se
   await row.press('Space');
   await expect(row).toHaveAttribute('aria-pressed', 'true');
   await page.screenshot({ path: info.outputPath('group-member-search-mobile.png') });
+  const confirm = page.locator('#appConfirmDialog');
   await save.tap();
+  await expect(confirm).toBeVisible();
+  await expect(confirm.locator('#appConfirmMessage')).toContainText('iz skupine »Izvorna skupina« v skupino »Ciljna skupina«');
+  await confirm.getByRole('button', { name: 'Prekliči', exact: true }).tap();
+  await expect(confirm).toBeHidden();
+  await expect(picker).toBeVisible();
+  await expect(row).toHaveAttribute('aria-pressed', 'true');
+  expect((await api(page, '/api/task-groups/' + source.id)).result.group.eventIds).toContain(todos.Samostojno.assignmentGroupId);
+  expect((await api(page, '/api/task-groups/' + target.id)).result.group.eventIds).not.toContain(todos.Samostojno.assignmentGroupId);
+  await save.tap();
+  await expect(confirm).toBeVisible();
+  await confirm.getByRole('button', { name: 'Prestavi', exact: true }).tap();
   await expect(picker).toBeHidden();
   await expect(page.locator('#taskGroupDialog')).toBeVisible();
+  expect((await api(page, '/api/task-groups/' + source.id)).result.group.eventIds).not.toContain(todos.Samostojno.assignmentGroupId);
   expect((await api(page, '/api/task-groups/' + target.id)).result.group.eventIds).toContain(todos.Samostojno.assignmentGroupId);
 });
 
@@ -371,7 +493,7 @@ test('month group opens the attribute form directly and the separate arrow shows
   await expect(expanded).toHaveAttribute('aria-expanded', 'true');
   await expect(panel.locator('.task-group-event-link')).toHaveCount(2);
   await expect(page.locator('#taskGroupDialog')).toBeHidden();
-  await expect(page.locator('#calendar .day-todo').filter({ hasText: 'Samo Ibro' })).toHaveCount(0);
+  await expect(page.locator('#calendar .day-todo:not(.task-group-event-link)').filter({ hasText: 'Samo Ibro' })).toHaveCount(0);
   const [buttonBox, cardBox, panelBox] = await Promise.all([expanded.boundingBox(), card.boundingBox(), panel.boundingBox()]);
   expect(buttonBox.x + buttonBox.width).toBeGreaterThan(cardBox.x + cardBox.width - 8);
   expect(panelBox.y).toBeGreaterThanOrEqual(cardBox.y + cardBox.height);
@@ -391,9 +513,86 @@ test('month group opens the attribute form directly and the separate arrow shows
   await page.locator('#closeTodoDialog').click();
   await expect(panel).toBeVisible();
   await page.evaluate(() => { state.calendarWorkerIds = ['ibro']; renderMonth(); });
-  await expect(panel.locator('.day-timeline-event-title')).toHaveText(['Samo Ibro']);
+  await expect(panel.locator('.day-todo-title')).toHaveText(['Samo Ibro']);
   await expanded.press('Enter');
   await expect(panel).toBeHidden();
+});
+
+test('a calendar group member uses the same stacked card as a standalone task', async ({ page }) => {
+  const date = '2026-11-20';
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page);
+  const group = (await api(page, '/api/task-groups', 'POST', { title: 'Postavitev kartic QA', date })).result;
+  const options = { client: 'Testna stranka', assigneeIds: ['bojan'], status: 'open', date, start: '08:00', end: '09:30' };
+  for (const [title, fields] of [['QA znotraj', { targetTaskGroupId: group.id }], ['QA zunaj', {}]]) {
+    expect((await api(page, '/api/todos', 'POST', { ...options, ...fields, title })).status).toBe(200);
+  }
+  await reload(page);
+  await page.evaluate(date => { state.current = parseDate(date); state.calendarBrowseMonth = true; setView('calendar'); }, date);
+  const day = page.locator(`.day[data-date="${date}"]`);
+  await day.getByRole('button', { name: 'Prikaži opravila v skupini: Postavitev kartic QA' }).tap();
+  const member = day.locator('.task-group-event-link');
+  const outside = day.getByRole('button', { name: /QA zunaj/ });
+  await expect(member.locator('.day-todo-title')).toHaveText('QA znotraj');
+  const inspectCard = card => card.evaluate(el => {
+    const [top, client, title] = Array.from(el.children);
+    const [a, b, c] = [top, client, title].map(row => row.getBoundingClientRect());
+    return { rows: Array.from(el.children).map(row => row.className), stacked: b.top >= a.bottom && c.top >= b.bottom,
+      client: client.textContent, names: Array.from(top.querySelectorAll('.day-todo-worker-name'), node => node.textContent),
+      time: top.querySelector('.day-todo-time').textContent, font: getComputedStyle(title).fontSize,
+      weight: getComputedStyle(title).fontWeight };
+  });
+  const [insideStyle, outsideStyle] = await Promise.all([inspectCard(member), inspectCard(outside)]);
+  expect(insideStyle).toEqual(outsideStyle);
+  expect(insideStyle).toMatchObject({ stacked: true, client: 'Testna stranka', names: ['Bojan'], time: '08:00–09:30' });
+  await member.tap();
+  await expect(page.locator('#todoFormTask')).toHaveValue('QA znotraj');
+});
+
+test('calendar drag highlights a closed group, waits to expand it and accepts a drop inside', async ({ page }) => {
+  const date = '2026-11-26', groupDate = '2026-11-27';
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await login(page);
+  const event = (await api(page, '/api/todos', 'POST', {
+    title: 'QA za spust', status: 'open', assigneeIds: ['bojan'], date
+  })).result.todos.find(todo => todo.title === 'QA za spust');
+  const group = (await api(page, '/api/task-groups', 'POST', { title: 'Hover QA', date: groupDate })).result;
+  await reload(page);
+  await page.evaluate(date => { state.current = parseDate(date); state.calendarBrowseMonth = true; setView('calendar'); }, date);
+  const card = page.getByRole('button', { name: /QA za spust/ });
+  const target = page.locator(`.month-group[data-month-group-id="${group.id}"]`);
+  const header = target.locator('.month-group-head');
+  const panel = target.locator('.month-group-members');
+  await header.scrollIntoViewIfNeeded();
+  const point = async element => { const box = await element.boundingBox(); return [box.x + box.width / 2, box.y + box.height / 2]; };
+  const moveOn = async element => page.mouse.move(...await point(element));
+  const begin = async () => { await moveOn(card); await page.mouse.down(); await moveOn(header); };
+  const contents = async () => (await api(page, `/api/task-groups/${group.id}`)).result.group.eventIds;
+
+  await begin();
+  await expect(target).toHaveClass(/month-group-hover-pending/);
+  await expect(panel).toBeHidden();
+  await page.mouse.up();
+  expect(await contents()).toEqual([]);
+  expect((await api(page, `/api/todos/${event.id}`)).result.todo.date).toBe(date);
+
+  await begin();
+  await expect(target).toHaveClass(/month-group-hover-pending/);
+  await moveOn(card);
+  await expect(target).not.toHaveClass(/month-drag-target/);
+  await page.waitForTimeout(650);
+  await expect(panel).toBeHidden();
+  await page.mouse.up();
+
+  await begin();
+  await expect(panel).toBeVisible();
+  await expect(target).toHaveClass(/month-drag-target/);
+  await expect(target).not.toHaveClass(/month-group-hover-pending/);
+  await moveOn(panel);
+  await page.mouse.up();
+  await expect(panel.getByRole('button', { name: /QA za spust/ })).toBeVisible();
+  expect(await contents()).toEqual([event.assignmentGroupId]);
+  await expect(target).not.toHaveClass(/month-drag-target/);
 });
 
 test('multi-day group can expand again on Monday without duplicating its list', async ({ page }, info) => {
@@ -627,7 +826,10 @@ test('group editor reuses date shortcuts and clock; multi-day and all-day clear 
   await page.locator('#taskGroupQuickTimeStart').click();
   await chooseGroupTime(page, 10, 0);
   await chooseGroupTime(page, 11, 15);
-  await page.locator('#setTaskGroupEndDateTomorrow').click();
+  await expect(page.locator('#setTaskGroupEndDateToday')).toHaveText('Danes');
+  await page.locator('#setTaskGroupEndDateToday').click();
+  await expect(page.locator('#taskGroupEndDate')).toHaveValue(next);
+  await page.locator('#advanceTaskGroupEndDate').click();
   const after = await page.evaluate(next => shiftDateKey(next, 1), next);
   await expect(page.locator('#taskGroupEndDate')).toHaveValue(after);
   await expect(page.locator('#taskGroupQuickTimePicker')).toBeHidden();

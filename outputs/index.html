@@ -1775,7 +1775,7 @@
     .task-group-card.todo-drop-target, .task-group-outside.todo-drop-target { outline: 3px solid var(--accent); outline-offset: -2px; }
     .task-group-outside { display: none; border: 1px dashed #8da2b4; padding: 6px; border-radius: 7px; margin-block: 5px; color: var(--muted); font-size: .8rem; }
     .todo-drag-from-group .task-group-outside { display: block; background: #eef2f7; }
-    .task-group-cal.todo-status-color { border-left-color: var(--accent) !important; }
+    .task-group-cal.todo-status-color:not(.urgent) { border-left-color: var(--accent) !important; }
     .task-group-cal .task-group-folder { width: 1.2em; height: 1.2em; vertical-align: text-bottom; margin-inline-end: 3px; }
     .month-group { min-width: 0; }
     .month-group-head { position: relative; min-width: 0; }
@@ -1793,6 +1793,7 @@
       border-radius: 5px;
     }
     .month-group-toggle svg { width: 15px; height: 15px; }
+    .month-group-toggle[hidden] { display: none; }
     .month-group-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
     .month-group-toggle:hover, .month-group-toggle[aria-expanded="true"] { background: #dcebec; }
     .month-group-members {
@@ -1806,11 +1807,8 @@
     }
     .month-group-members[hidden] { display: none; }
     .day-multiday-slot .month-group-members { margin-inline: 8px; }
-    .month-group-members .task-group-event-link { min-width: 0; padding: 4px 5px; font-size: 11px; line-height: 1.2; cursor: pointer; }
-    .month-group-members .task-group-event-heading, .month-group-members .task-group-event-meta { overflow-wrap: anywhere; }
-    .month-group-members .day-timeline-event-title { font-size: 11px; }
-    .month-group-members .task-group-event-meta, .month-group-empty { font-size: 10px; }
-    .month-group-empty { padding: 4px; color: var(--muted); }
+    .month-group-members .task-group-event-link { min-width: 0; touch-action: manipulation; }
+    .month-group-empty { padding: 4px; color: var(--muted); font-size: 10px; }
     #taskGroupDialog [hidden] { display: none; }
     #todoDragActions {
       position: fixed;
@@ -1867,9 +1865,6 @@
     #taskGroupDialog > .modal-head { flex-wrap: wrap; }
     #taskGroupDialog .modal-head-actions { margin-inline-start: auto; }
     #taskGroupDialog .modal-head-actions svg { width: 19px; height: 19px; }
-    .month-group-members .task-group-event-link.urgent { border-left-color: #d93025 !important; }
-    .task-group-event-when { display: block; font-variant-numeric: tabular-nums; }
-    .task-group-event-client { display: block; }
     .todo-urgent-chip { background: #d93025; color: #fff; white-space: nowrap; }
     .todo-item.has-change-notice {
       border-left: 4px solid #2f9a57;
@@ -2055,9 +2050,9 @@
     }
 
     .todo-imported-chip { background: #dbe8f0; color: #174f67; border: 1px solid #7eaec3; }
-    .todo-ordering-chip {
-      border: 1px solid #d8883f;
-      background: #ffead6;
+    .todo-chip.todo-ordering-chip {
+      border: 1px solid var(--todo-border);
+      background: var(--todo-bg);
       color: #7b3b0f;
       font-weight: 800;
       white-space: nowrap;
@@ -2895,7 +2890,8 @@
     .client-edit-delete-hint { margin: 8px 0 0; color: var(--muted); font-size: 12px; line-height: 1.35; }
     #clientEditVisibilityArea { margin-top: 16px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 
-    .day-todo {
+    .day-todo,
+    .day-multiday-event {
       position: relative;
       width: 100%;
       text-align: left;
@@ -2948,35 +2944,19 @@
     }
 
     .day-multiday-slot {
-      min-height: 35px;
       min-width: 0;
     }
 
     .day-multiday-event {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      width: 100%;
-      min-height: 35px;
-      padding: 5px 8px;
+      display: block;
       border: 1px solid currentColor;
       border-radius: 0;
-      color: #263238;
-      font: inherit;
-      font-size: 11px;
-      font-weight: 800;
-      line-height: 1.05;
-      text-align: left;
       overflow: hidden;
-      white-space: nowrap;
-      text-overflow: ellipsis;
       cursor: pointer;
-      touch-action: none;
-      user-select: none;
-      -webkit-user-select: none;
     }
 
     .day-multiday-event.is-span-start {
+      border-left-width: 4px;
       border-top-left-radius: 7px;
       border-bottom-left-radius: 7px;
     }
@@ -2988,19 +2968,20 @@
 
     .day-multiday-event.is-span-continuation {
       border-left-width: 0;
-      padding-left: 0;
     }
 
     .day-multiday-event:not(.is-span-end) {
       border-right-width: 0;
     }
 
-    /* Both single-day cards and multi-day spans keep their status colour;
-       the urgency strip also runs across continuations without a title. */
+    /* Calendar cards keep their status colour; the urgency strip also runs
+       across multi-day continuations without a title. */
     .day-todo.urgent { overflow: hidden; }
-    .day-multiday-event.urgent { position: relative; }
+    .day-all-day-items > .day-all-day-item.urgent { position: relative; overflow: hidden; }
     .day-todo.urgent::before,
-    .day-multiday-event.urgent::before {
+    .day-multiday-event.urgent::before,
+    .day-all-day-items > .day-all-day-item.urgent::before,
+    .day-timeline-event.urgent::before {
       content: "";
       position: absolute;
       inset: 0 0 auto;
@@ -3009,33 +2990,21 @@
       pointer-events: none;
     }
     .day-todo.urgent,
-    .day-multiday-event.urgent.is-span-start {
+    .day-multiday-event.urgent.is-span-start,
+    .day-all-day-items > .day-all-day-item.urgent,
+    .day-timeline-event.urgent {
       border-left-width: 4px;
       border-left-color: #d93025 !important;
     }
-
-    .day-multiday-event-label {
-      flex: 1;
-      min-width: 0;
-    }
-
-    .day-multiday-event-client,
-    .day-multiday-event-title {
-      display: block;
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .day-multiday-event-client { font-weight: 600; }
-    .day-multiday-event-client + .day-multiday-event-title { margin-top: 2px; }
 
     .day-todo.month-drag-armed,
     .day-multiday-event.month-drag-armed { cursor: grab; }
     .day-todo.month-dragging,
     .day-multiday-event.month-dragging { opacity: 0.42; outline: 2px dashed var(--accent); outline-offset: 2px; }
     .day.month-drag-target { box-shadow: inset 0 0 0 3px var(--accent); background: #edf8f3; }
-    [data-calendar-group-id].month-drag-target { outline: 3px solid var(--accent); outline-offset: -3px; }
+    .month-group.month-drag-target { outline: 3px solid var(--accent); outline-offset: -3px; border-radius: 7px; }
+    .month-group.month-drag-target.month-group-hover-pending { outline-style: dashed; background: #e2eff1; }
+    .month-group.month-drag-target .month-group-members { border-inline-start-color: var(--accent); }
     .month-todo-drag-ghost {
       position: fixed;
       z-index: 120;
@@ -3091,8 +3060,6 @@
     .day-todo-worker-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .day-todo-worker .avatar { position: relative; width: 18px; height: 18px; font-size: 10px; }
     .day-todo-worker .avatar img { position: absolute; inset: 0; }
-    .day-multiday-event .day-todo-workers { flex-wrap: nowrap; max-width: 55%; flex: 0 1 auto; }
-    .day-multiday-event .day-todo-worker-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
     .day-todo-settlements {
       display: inline-flex;
@@ -3204,22 +3171,20 @@
     /* Compact event cards depend on their actual day-column width, not just
        the phone breakpoint. Tablet/narrow desktop columns need this too. */
     @container calendar-day (max-width: 155px) {
-      .day-todo {
+      .day-todo,
+      .day-multiday-event {
         min-width: 0;
         max-width: 100%;
         min-height: 27px;
         padding: 4px 3px;
-        border-left-width: 3px;
         font-size: 10px;
         line-height: 1.1;
         overflow: hidden;
         text-overflow: ellipsis;
       }
-      .day-todo .day-todo-time,
-      .day-todo .day-todo-client,
-      .day-todo .day-todo-title { display: block; font-size: 9px; line-height: 1.1; overflow-wrap: anywhere; }
-      .day-todo .day-todo-client,
-      .day-todo .day-todo-title { margin-top: 2px; }
+      .day-todo:not(.urgent) { border-left-width: 3px; }
+      .day-todo .day-todo-time { font-size: 9px; overflow-wrap: anywhere; }
+      :is(.day-todo, .day-multiday-event) :is(.day-todo-client, .day-todo-title) { font-size: 9px; }
       .day-todo-topline { gap: 3px; }
       .day-todo-topline-end { max-width: 3.3em; }
       .day-todo-worker { gap: 3px; font-size: 9px; }
@@ -3272,7 +3237,7 @@
       min-width: 0;
       max-width: 100%;
       display: grid;
-      grid-template-rows: auto auto auto minmax(0, 1fr);
+      grid-template-rows: auto auto minmax(0, 1fr);
     }
 
     #dayTimelineDialog .modal-head {
@@ -3301,10 +3266,6 @@
       gap: 8px;
       align-items: start;
       padding: 8px 14px;
-      min-height: 0;
-      max-height: min(24svh, 180px);
-      overflow: auto;
-      overscroll-behavior: contain;
       border-bottom: 1px solid var(--line);
       background: #fff;
     }
@@ -3369,6 +3330,8 @@
       text-align: right;
       pointer-events: none;
     }
+    .day-time-label.is-day-start { transform: none; }
+    .day-time-label.is-day-end { transform: translateY(-100%); }
 
     .day-timeline-events { position: absolute; min-width: 0; max-width: 100%; inset: 0 8px 0 66px; }
     .day-timeline-events { right: 74px; }
@@ -3444,6 +3407,8 @@
     .day-timeline-event-meta { display: block; min-width: 0; margin-top: 2px; font-size: 11px; line-height: 1.15; overflow-wrap: anywhere; word-break: break-word; opacity: 0.86; }
     .day-timeline-event.is-short-event { padding: 1px 6px; }
     .day-timeline-event.is-short-event .day-event-heading { line-height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .day-timeline-event.is-short-event.urgent { padding-block: 3px 0; }
+    .day-timeline-event.is-short-event.urgent .day-event-heading { line-height: 13px; }
     .day-timeline-event.is-short-event .day-todo-workers { flex-wrap: nowrap; max-width: 60%; }
     .day-timeline-event.is-short-event .day-todo-worker { font-size: 10px; }
     .day-timeline-event.is-short-event .day-todo-worker .avatar { width: 14px; height: 14px; font-size: 8px; }
@@ -3615,6 +3580,7 @@
     #todoGroupDropResults > p { padding: 0 8px; }
     .search-task-group { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 5px; }
     .search-task-group-header.result { padding: 7px 8px; background: var(--soft); border-radius: 8px; }
+    .search-task-group-header.urgent { border-left: 4px solid #d93025; }
     .search-task-group-header .search-result-open { display: flex; flex-wrap: wrap; gap: 5px 10px; overflow-wrap: anywhere; }
     .search-task-group-header .search-result-open svg { width: 17px; height: 17px; flex-shrink: 0; }
     .search-task-group-members { margin-inline: 12px 6px; padding-inline-start: 8px; border-inline-start: 2px solid var(--line); }
@@ -5700,9 +5666,6 @@
       }
       .quick-add-hours { font-size: 15px; }
       .day-multiday-lanes { margin-inline: -4px; margin-bottom: 4px; }
-      .day-multiday-slot,
-      .day-multiday-event { min-height: 30px; }
-      .day-multiday-event { padding: 4px 3px; font-size: 9px; }
       .todo-item {
         padding: 8px;
       }
@@ -6516,11 +6479,11 @@
           <details id="dayTimelineWorkerFilter" class="calendar-worker-picker"><summary aria-label="Izvajalci v dnevnem koledarju">Vsi izvajalci</summary><div class="calendar-worker-choices"></div></details>
         </div>
       </div>
-      <div class="day-all-day hidden" id="dayAllDay">
-        <span class="day-all-day-label">VES DAN</span>
-        <div class="day-all-day-items" id="dayAllDayItems"></div>
-      </div>
       <div class="day-timeline-scroll" id="dayTimelineScroll">
+        <div class="day-all-day hidden" id="dayAllDay">
+          <span class="day-all-day-label">VES DAN</span>
+          <div class="day-all-day-items" id="dayAllDayItems"></div>
+        </div>
         <div class="day-timeline" id="dayTimeline">
           <div class="day-timeline-events" id="dayTimelineEvents"></div>
         </div>
@@ -6715,7 +6678,7 @@
               <label id="todoFormEndDateField"><span>Datum do <span id="todoFormEndDateWeekday"></span></span>
                 <span class="date-input-with-clear">
                   <input id="todoFormEndDate" type="date">
-                  <button class="secondary date-jump-button" id="setTodoFormEndDateTomorrow" type="button">Jutri</button>
+                  <button class="secondary date-jump-button" id="setTodoFormEndDateToday" type="button">Danes</button>
                   <button class="secondary date-jump-button" id="advanceTodoFormEndDate" type="button" title="Naslednji dan" aria-label="Naslednji dan">+1</button>
                 </span>
               </label>
@@ -10588,7 +10551,7 @@ function uiIsBeingEdited() {
       const active = document.activeElement;
       const blockingDialog = [...document.querySelectorAll("dialog[open]")].some(dialog => dialog.id !== "dayTimelineDialog");
       return Boolean(blockingDialog || state.todoMutationPending || state.dayTimelineSaving
-        || state.dayTimelineInteraction || state.dayTimelineGesture || state.dayTimelineDrafts.size || todoPointerDrag
+        || state.dayTimelineInteraction || state.dayTimelineAllDayInteraction || state.dayTimelineGesture || state.dayTimelineDrafts.size || todoPointerDrag || monthTodoPointerDrag?.active
         || (active?.matches('input, textarea, [contenteditable="true"]')
           && !active.matches('input[type="search"], #clientSearch, #reportClient, #clientsSearch')));
     }
@@ -11063,6 +11026,11 @@ function render() {
       if ($("dayTimelineDialog").open) renderDayTimeline();
     }
 
+function taskUrgencyLabel(todo) {
+      if (todo.urgent) return todo._taskGroup ? "Nujna skupina" : "Nujno opravilo";
+      return todo._taskGroup && todo.hasUrgentMember ? "Skupina vsebuje nujno opravilo" : "";
+    }
+
 function calendarDayTodoSort(a, b) {
       const aHasTime = Boolean(a.start && a.end);
       const bHasTime = Boolean(b.start && b.end);
@@ -11128,32 +11096,33 @@ function appendMonthMultiDayLanes(day, key, weekIndex, layout) {
           const actualEnd = todoEndDate(todo) === key;
           const item = document.createElement('button');
           item.type = 'button';
-          item.className = `day-multiday-event todo-status-color ${todoStatusClass(todo.status)} ${todo._taskGroup ? "task-group-cal" : ""} ${todoAssigneeIds(todo).length > 1 ? 'multi-assignee' : ''} ${todo.urgent ? 'urgent' : ''} ${todoChangeNotice(todo) ? 'has-change-notice' : ''} ${actualStart ? 'is-span-start' : 'is-span-continuation'} ${actualEnd ? 'is-span-end' : ''}`;
+          const urgency = taskUrgencyLabel(todo);
+          item.className = `day-multiday-event todo-status-color ${todoStatusClass(todo.status)} ${todo._taskGroup ? "task-group-cal" : ""} ${todoAssigneeIds(todo).length > 1 ? 'multi-assignee' : ''} ${urgency ? 'urgent' : ''} ${todoChangeNotice(todo) ? 'has-change-notice' : ''} ${actualStart ? 'is-span-start' : 'is-span-continuation'} ${actualEnd ? 'is-span-end' : ''}`;
           if (todo._taskGroup) item.dataset.calendarGroupId = todo.groupId;
           const title = todo.title || 'Brez naslova';
           const client = todo._absence || todo._taskGroup ? "" : todoClientCalendarName(todo);
           item.title = client ? client + " – " + title : title;
-          item.setAttribute('aria-label', `${todo.urgent ? 'Nujno opravilo; ' : ''}${todoAssigneeNames(todo)}; ${client ? client + "; " : ""}${title}; ${todoDateTimeLabel(todo)}`);
+          item.setAttribute('aria-label', `${urgency ? urgency + '; ' : ''}${todoAssigneeNames(todo)}; ${client ? client + "; " : ""}${title}; ${todoDateTimeLabel(todo)}`);
           // A span crosses the grid's weekly rows on Monday. Repeat its title
           // there even when Monday is its final day, so the continuation
           // never becomes an anonymous empty bar at the start of a row.
           const startsNewWeek = parseDate(key)?.getDay() === 1;
           if (actualStart || startsNewWeek) {
-            item.appendChild(calendarTodoWorkers(todo));
-            const label = document.createElement('span');
-            label.className = 'day-multiday-event-label';
+            const workers = document.createElement('span');
+            workers.className = 'day-todo-topline';
+            workers.appendChild(calendarTodoWorkers(todo));
+            item.appendChild(workers);
             if (client) {
               const clientElement = document.createElement('span');
-              clientElement.className = 'day-multiday-event-client';
+              clientElement.className = 'day-todo-client day-multiday-event-client';
               clientElement.textContent = client;
-              label.appendChild(clientElement);
+              item.appendChild(clientElement);
             }
             const titleElement = document.createElement('span');
-            titleElement.className = 'day-multiday-event-title';
+            titleElement.className = 'day-todo-title day-multiday-event-title';
             titleElement.textContent = title;
             if (todo._taskGroup) titleElement.insertAdjacentHTML("afterbegin", taskActionIcons.group);
-            label.appendChild(titleElement);
-            item.appendChild(label);
+            item.appendChild(titleElement);
           }
           item.addEventListener('pointerdown', (event) => beginMonthTodoPointerDrag(event, item, todo, key));
           item.addEventListener('lostpointercapture', cancelMonthTodoPointerDrag);
@@ -11165,7 +11134,7 @@ function appendMonthMultiDayLanes(day, key, weekIndex, layout) {
             }
             openCalendarTodo(todo);
           });
-          if (todo._taskGroup && (actualStart || startsNewWeek)) taskGroupUi.appendMonthCard(slot, item, todo, key);
+          if (todo._taskGroup) taskGroupUi.appendMonthCard(slot, item, todo, key, { showToggle: actualStart || startsNewWeek });
           else slot.appendChild(item);
         }
         lanes.appendChild(slot);
@@ -11173,6 +11142,7 @@ function appendMonthMultiDayLanes(day, key, weekIndex, layout) {
       day.appendChild(lanes);
     }
 const MONTH_TODO_DRAG_HOLD_MS = appConfig.editor.calendarDragHoldMs;
+const MONTH_GROUP_DROP_HOVER_MS = 550;
 const MONTH_TODO_DRAG_CANCEL_DISTANCE = 12;
 const MONTH_TODO_AUTO_SCROLL_EDGE = 108;
 const MONTH_TODO_AUTO_SCROLL_MAX_PX_PER_MS = 1.05;
@@ -11184,6 +11154,7 @@ function clearMonthTodoPointerDrag() {
       if (!drag) return null;
       monthTodoPointerDrag = null;
       if (drag.holdTimer) clearTimeout(drag.holdTimer);
+      setMonthGroupDragHover(drag, null);
       if (drag.autoScrollFrame) cancelAnimationFrame(drag.autoScrollFrame);
       drag.item.classList.remove("month-drag-armed", "month-dragging");
       taskDragActions.clear(drag);
@@ -11228,13 +11199,35 @@ function tickMonthTodoPointerDragAutoScroll(timestamp) {
       if (dx || dy) updateMonthTodoPointerDragTarget(drag, drag.clientX, drag.clientY);
       drag.autoScrollFrame = requestAnimationFrame(tickMonthTodoPointerDragAutoScroll);
     }
+function setMonthGroupDragHover(drag, group) {
+      if (drag.hoverGroup === group) return;
+      clearTimeout(drag.groupHoverTimer);
+      drag.groupHoverTimer = 0;
+      drag.hoverGroup?.classList.remove("month-group-hover-pending");
+      drag.hoverGroup = group;
+      if (!group || taskGroupUi.isMonthListExpanded(group)) return;
+      group.classList.add("month-group-hover-pending");
+      drag.groupHoverTimer = window.setTimeout(() => {
+        drag.groupHoverTimer = 0;
+        if (monthTodoPointerDrag !== drag || !group.isConnected) return;
+        // Re-check the hit target in case scrolling moved the card away.
+        updateMonthTodoPointerDragTarget(drag, drag.clientX, drag.clientY);
+        if (drag.hoverGroup !== group) return;
+        taskGroupUi.expandMonthList(group);
+        updateMonthTodoPointerDragTarget(drag, drag.clientX, drag.clientY);
+      }, MONTH_GROUP_DROP_HOVER_MS);
+    }
 function updateMonthTodoPointerDragTarget(drag, clientX, clientY) {
       drag.action = taskDragActions.hit(drag, clientX, clientY);
       const hit = drag.action || drag.actionsOnly ? null : document.elementFromPoint(clientX, clientY);
-      const group = hit?.closest("[data-calendar-group-id]")
-        || hit?.closest(".month-group")?.querySelector("[data-calendar-group-id]");
-      drag.targetGroupId = group && taskDragActions.canGroup(drag.todo) ? group.dataset.calendarGroupId : "";
-      const target = group ? (drag.targetGroupId ? group : null) : hit?.closest(".day");
+      const group = hit?.closest(".month-group");
+      const pendingGroup = group && group.dataset.monthGroupId !== drag.fromGroupId && taskDragActions.canGroup(drag.todo) ? group : null;
+      setMonthGroupDragHover(drag, pendingGroup);
+      const groupReady = pendingGroup && taskGroupUi.isMonthListExpanded(pendingGroup);
+      if (groupReady) pendingGroup.classList.remove("month-group-hover-pending");
+      drag.targetGroupId = groupReady ? pendingGroup.dataset.monthGroupId : "";
+      // A quick release on a closed group is neither a membership change nor a date change.
+      const target = group ? pendingGroup : hit?.closest(".day");
       const targetDate = String(target?.dataset.date || "");
       if (drag.targetElement !== target) {
         drag.targetElement?.classList.remove("month-drag-target");
@@ -11299,6 +11292,9 @@ function beginMonthTodoPointerDrag(event, item, todo, originDate = todo.date) {
         panning: false,
         panAxis: "",
         holdTimer: 0,
+        fromGroupId: taskGroupUi.currentGroupId(todo),
+        hoverGroup: null,
+        groupHoverTimer: 0,
         targetDate: "",
         targetElement: null,
         ghostElement: null,
@@ -11390,22 +11386,30 @@ function cancelMonthTodoPointerDrag(event) {
 let monthAlignmentFrame = 0, weekdayFrame = 0, weekdayOffset = 0;
 let monthRenderedToday = "";
 function alignMonthUntimedRows() {
-      // Measure once, then align each bar only across the dates it occupies.
-      // Earlier overlapping bars add space only to their own columns.
-      const slots = [...$("calendar").querySelectorAll(".day-multiday-slot")];
-      slots.forEach(slot => { slot.style.marginTop = ""; });
+      // Size each week's segments to its tallest card, including text that
+      // wraps on narrow screens. An expanded group list stays below its card.
+      const parts = [...$("calendar").querySelectorAll(".day-multiday-slot[data-span-group]")]
+        .map(slot => ({ slot, bar: slot.querySelector(".day-multiday-event") }));
+      for (const { slot, bar } of parts) {
+        slot.style.marginTop = "";
+        bar.style.height = "";
+      }
       const groups = new Map(), added = new Map();
-      for (const slot of slots) {
+      for (const { slot, bar } of parts) {
         const key = slot.dataset.spanGroup;
         if (!groups.has(key)) groups.set(key, []);
-        groups.get(key).push({ slot, col: slot.parentElement, top: slot.getBoundingClientRect().top, lane: Number(slot.dataset.lane) });
+        groups.get(key).push({ slot, bar, col: slot.parentElement, top: slot.getBoundingClientRect().top,
+          height: bar.getBoundingClientRect().height, lane: Number(slot.dataset.lane) });
       }
-      for (const parts of [...groups.values()].sort((a,b) => a[0].lane - b[0].lane)) {
-        const top = Math.max(...parts.map(p => p.top + (added.get(p.col) || 0)));
-        for (const p of parts) {
+      for (const segments of [...groups.values()].sort((a,b) => a[0].lane - b[0].lane)) {
+        const top = Math.max(...segments.map(p => p.top + (added.get(p.col) || 0)));
+        const height = Math.ceil(Math.max(...segments.map(p => p.height)));
+        for (const p of segments) {
           const previous = added.get(p.col) || 0;
-          const gap = top - p.top - previous;
-          if (gap > 0) { p.slot.style.marginTop = gap + "px"; added.set(p.col, previous + gap); }
+          const gap = Math.max(0, top - p.top - previous);
+          if (gap > 0) p.slot.style.marginTop = gap + "px";
+          p.bar.style.height = height + "px";
+          added.set(p.col, previous + gap + height - p.height);
         }
       }
     }
@@ -11438,6 +11442,27 @@ function queueMonthAlignment() {
 window.addEventListener("scroll", queueMonthWeekdaysPosition, { passive: true });
 window.addEventListener("resize", queueMonthAlignment);
 window.visualViewport?.addEventListener("resize", queueMonthAlignment);
+
+function createMonthTodoCard(todo) {
+      const item = document.createElement('button');
+      item.type = 'button';
+      const settlementIndicators = dayTodoSettlementIndicators(todo);
+      const changeNotice = todoChangeNotice(todo);
+      const urgency = taskUrgencyLabel(todo);
+      item.className = `day-todo todo-status-color ${todoStatusClass(todo.status)} ${todoAssigneeIds(todo).length > 1 ? 'multi-assignee' : ''} ${todo.done ? 'done' : ''} ${urgency ? 'urgent' : ''} ${changeNotice ? 'has-change-notice' : ''} ${settlementIndicators ? 'has-settlements' : ''}`;
+      if (todo._taskGroup) item.dataset.calendarGroupId = todo.groupId;
+      const time = todo.start && todo.end ? `<span class="day-todo-time-part">${escapeHtml(todo.start)}&ndash;</span><wbr><span class="day-todo-time-part">${escapeHtml(todo.end)}</span>` : '';
+      const client = todo._absence || todo._taskGroup ? '' : todoClientCalendarName(todo, 'Brez stranke');
+      if (todo._taskGroup) item.classList.add('task-group-cal');
+      const title = todo.title || 'Brez naslova';
+      if (changeNotice) item.title = todoChangeNoticeText(todo);
+      const flags = `${settlementIndicators}${changeNotice ? `<span class="day-todo-change-mark" aria-label="${escapeHtml(todoChangeNoticeLabel(todo))}">&#9679;</span>` : ''}`;
+      item.innerHTML = `<span class="day-todo-topline"><span class="day-todo-topline-end"><span class="day-todo-time">${time}</span>${flags ? `<span class="day-todo-flags">${flags}</span>` : ''}</span></span><span class="day-todo-client">${escapeHtml(client)}</span><span class="day-todo-title">${escapeHtml(title)}</span>`;
+      item.querySelector('.day-todo-topline').prepend(calendarTodoWorkers(todo));
+      if (todo._taskGroup) item.querySelector('.day-todo-title').insertAdjacentHTML('afterbegin', taskActionIcons.group);
+      item.setAttribute('aria-label', `${urgency ? urgency + '; ' : ''}${todo.status === 'material' ? 'Dostava materiala' : todoAssigneeNames(todo)}; ${todo.start && todo.end ? `${todo.start}–${todo.end}` : 'Brez ure'}; ${client}; ${title}${changeNotice ? `; ${todoChangeNoticeLabel(todo)}` : ''}`);
+      return item;
+    }
 
 function renderMonth() {
       renderCalendarWorkerFilter();
@@ -11542,22 +11567,7 @@ function renderMonth() {
           .filter((todo) => todoOccursOnDate(todo, key) && !multiDayLayout.todoIds.has(todo.id) && !monthlyHiddenTodoStatusIds.has(todo.status))
           .sort(calendarDayTodoSort)
           .forEach((todo) => {
-            const item = document.createElement('button');
-            item.type = 'button';
-            const settlementIndicators = dayTodoSettlementIndicators(todo);
-            const changeNotice = todoChangeNotice(todo);
-            item.className = `day-todo todo-status-color ${todoStatusClass(todo.status)} ${todoAssigneeIds(todo).length > 1 ? 'multi-assignee' : ''} ${todo.done ? 'done' : ''} ${todo.urgent ? 'urgent' : ''} ${changeNotice ? 'has-change-notice' : ''} ${settlementIndicators ? 'has-settlements' : ''}`;
-            if (todo._taskGroup) item.dataset.calendarGroupId = todo.groupId;
-            const time = todo.start && todo.end ? `<span class="day-todo-time-part">${escapeHtml(todo.start)}&ndash;</span><wbr><span class="day-todo-time-part">${escapeHtml(todo.end)}</span>` : '';
-            const client = todo._absence || todo._taskGroup ? '' : todoClientCalendarName(todo, 'Brez stranke');
-            if (todo._taskGroup) item.classList.add("task-group-cal");
-            const title = todo.title || 'Brez naslova';
-            if (changeNotice) item.title = todoChangeNoticeText(todo);
-            const flags = `${settlementIndicators}${changeNotice ? `<span class="day-todo-change-mark" aria-label="${escapeHtml(todoChangeNoticeLabel(todo))}">&#9679;</span>` : ''}`;
-            item.innerHTML = `<span class="day-todo-topline"><span class="day-todo-topline-end"><span class="day-todo-time">${time}</span>${flags ? `<span class="day-todo-flags">${flags}</span>` : ''}</span></span><span class="day-todo-client">${escapeHtml(client)}</span><span class="day-todo-title">${escapeHtml(title)}</span>`;
-            item.querySelector('.day-todo-topline').prepend(calendarTodoWorkers(todo));
-            if (todo._taskGroup) item.querySelector(".day-todo-title").insertAdjacentHTML("afterbegin", taskActionIcons.group);
-            item.setAttribute('aria-label', `${todo.urgent ? 'Nujno opravilo; ' : ''}${todo.status === 'material' ? 'Dostava materiala' : todoAssigneeNames(todo)}; ${todo.start && todo.end ? `${todo.start}–${todo.end}` : 'Brez ure'}; ${client}; ${title}${changeNotice ? `; ${todoChangeNoticeLabel(todo)}` : ''}`);
+            const item = createMonthTodoCard(todo);
             item.addEventListener('pointerdown', (event) => beginMonthTodoPointerDrag(event, item, todo, key));
             item.addEventListener('lostpointercapture', cancelMonthTodoPointerDrag);
             item.addEventListener('click', (event) => {
@@ -11882,6 +11892,7 @@ function dayAllDayDropTarget(clientY) {
       const bounds = scroll.getBoundingClientRect();
       if (clientY < bounds.top || clientY > bounds.bottom) return null;
       const timelineRect = timeline.getBoundingClientRect();
+      if (clientY < timelineRect.top || clientY > timelineRect.bottom) return null;
       const minute = Math.max(0, Math.min(1380, Math.floor(((clientY - timelineRect.top) / state.dayTimelineMinuteHeight) / 15) * 15));
       return { startMinute: minute, endMinute: minute + 60 };
     }
@@ -11889,12 +11900,10 @@ function dayAllDayDropTarget(clientY) {
 function refreshDayAllDayDropPreview(interaction) {
       interaction.action = taskDragActions.hit(interaction, interaction.currentX, interaction.currentY);
       if (interaction.action) {
-        interaction.target = null;
         clearDayAllDayDropPreview(interaction);
         return;
       }
       const target = dayAllDayDropTarget(interaction.currentY);
-      interaction.target = target;
       if (!target) {
         clearDayAllDayDropPreview(interaction);
         return;
@@ -11946,11 +11955,11 @@ function tickDayAllDayDragAutoScroll(timestamp) {
       interaction.autoScrollFrame = requestAnimationFrame(tickDayAllDayDragAutoScroll);
     }
 
-function beginDayAllDayPointerDrag(event, todo) {
-      if (state.dayTimelineSaving || todoIsMultiDayCalendarSpan(todo)) return;
-      if (event.pointerType === "mouse" && event.button !== 0) return;
+function beginDayAllDayPointerDrag(event, todo, movableToTimeline) {
+      if (state.dayTimelineAllDayInteraction || state.dayTimelinePointers.size) return;
+      const movable = movableToTimeline && !state.dayTimelineSaving;
+      if (event.pointerType === "mouse" && (event.button !== 0 || !movable)) return;
       const element = event.currentTarget;
-      const touchHoldRequired = true;
       const interaction = {
         pointerId: event.pointerId,
         pointerType: event.pointerType,
@@ -11960,17 +11969,17 @@ function beginDayAllDayPointerDrag(event, todo) {
         startY: event.clientY,
         currentX: event.clientX,
         currentY: event.clientY,
-        touchReady: !touchHoldRequired,
-        touchHoldRequired,
+        touchReady: false,
         holdTimer: null,
+        scrolling: false,
         moved: false,
-        target: null,
         preview: null,
         autoScrollFrame: 0,
         autoScrollAt: performance.now()
       };
       state.dayTimelineAllDayInteraction = interaction;
       try { element.setPointerCapture?.(event.pointerId); } catch { /* Capture can be unavailable. */ }
+      if (!movable) return;
       interaction.holdTimer = setTimeout(() => {
         if (state.dayTimelineAllDayInteraction !== interaction) return;
         interaction.touchReady = true;
@@ -11983,13 +11992,17 @@ function beginDayAllDayPointerDrag(event, todo) {
 function updateDayAllDayPointerDrag(event) {
       const interaction = state.dayTimelineAllDayInteraction;
       if (!interaction || interaction.pointerId !== event.pointerId) return;
+      const previousY = interaction.currentY;
       interaction.currentX = event.clientX;
       interaction.currentY = event.clientY;
       if (!interaction.touchReady) {
-        if (Math.hypot(event.clientX - interaction.startX, event.clientY - interaction.startY) > 9) {
+        if (interaction.scrolling || Math.hypot(event.clientX - interaction.startX, event.clientY - interaction.startY) > 9) {
+          const anchorY = interaction.scrolling ? previousY : interaction.startY;
           clearTimeout(interaction.holdTimer);
-          state.dayTimelineAllDayInteraction = null;
-          consumeDayTimelineActivationClick(event);
+          interaction.scrolling = true;
+          if (interaction.pointerType !== "mouse") $("dayTimelineScroll").scrollTop -= event.clientY - anchorY;
+          event.preventDefault();
+          event.stopPropagation();
         }
         return;
       }
@@ -12012,12 +12025,12 @@ function finishDayAllDayPointerDrag(event, cancelled = false) {
       clearTimeout(interaction.holdTimer);
       if (interaction.autoScrollFrame) cancelAnimationFrame(interaction.autoScrollFrame);
       interaction.element.classList.remove("is-drag-ready");
-      const target = interaction.target;
+      const target = !cancelled && interaction.moved ? dayAllDayDropTarget(event.clientY) : null;
       const action = !cancelled && interaction.moved ? taskDragActions.hit(interaction, event.clientX, event.clientY) : "";
       taskDragActions.clear(interaction);
       clearDayAllDayDropPreview(interaction);
+      if (interaction.moved || interaction.scrolling) consumeDayTimelineActivationClick(event);
       if (interaction.moved) {
-        consumeDayTimelineActivationClick(event);
         state.dayTimelineSuppressClick = true;
         setTimeout(() => { state.dayTimelineSuppressClick = false; }, 250);
       }
@@ -12089,6 +12102,8 @@ function renderDayTimeline() {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "day-all-day-item todo-status-color " + todoStatusClass(todo.status);
+        const urgency = taskUrgencyLabel(todo);
+        if (urgency) button.classList.add("urgent");
         if (todo._taskGroup) button.classList.add("task-group-cal");
         const client = todoClientCalendarName(todo);
         const heading = document.createElement("span");
@@ -12096,22 +12111,23 @@ function renderDayTimeline() {
         const title = document.createElement("strong");
         title.className = "day-timeline-event-title";
         title.textContent = todo.title + (client ? " - " + client : "");
+        if (urgency) button.setAttribute("aria-label", `${urgency}; ${todoAssigneeNames(todo)}; ${title.textContent}`);
         if (todo._taskGroup) title.insertAdjacentHTML("afterbegin", taskActionIcons.group);
         heading.append(calendarTodoWorkers(todo), title);
         button.appendChild(heading);
-        const movableToTimeline = !todo._absence && !todoIsMultiDayCalendarSpan(todo);
-        if (movableToTimeline && !todo._taskGroup) {
+        const movableToTimeline = !todo._absence && !todo._taskGroup && !todoIsMultiDayCalendarSpan(todo);
+        if (movableToTimeline) {
           button.title = "Klikni za urejanje; pridrži in povleci v časovnico za enourni termin";
-          const pointerOptions = { passive: false };
-          button.addEventListener("pointerdown", (event) => beginDayAllDayPointerDrag(event, todo), pointerOptions);
-          button.addEventListener("pointermove", updateDayAllDayPointerDrag, pointerOptions);
-          button.addEventListener("pointerup", (event) => finishDayAllDayPointerDrag(event), pointerOptions);
-          button.addEventListener("pointercancel", (event) => finishDayAllDayPointerDrag(event, true), pointerOptions);
-          button.addEventListener("lostpointercapture", (event) => {
-            if (event.target === button && !button.hasPointerCapture?.(event.pointerId)) finishDayAllDayPointerDrag(event, true);
-          });
           button.addEventListener("contextmenu", (event) => event.preventDefault());
         }
+        const pointerOptions = { passive: false };
+        button.addEventListener("pointerdown", (event) => beginDayAllDayPointerDrag(event, todo, movableToTimeline), pointerOptions);
+        button.addEventListener("pointermove", updateDayAllDayPointerDrag, pointerOptions);
+        button.addEventListener("pointerup", (event) => finishDayAllDayPointerDrag(event), pointerOptions);
+        button.addEventListener("pointercancel", (event) => finishDayAllDayPointerDrag(event, true), pointerOptions);
+        button.addEventListener("lostpointercapture", (event) => {
+          if (event.target === button && !button.hasPointerCapture?.(event.pointerId)) finishDayAllDayPointerDrag(event, true);
+        });
         button.addEventListener("click", (event) => {
           if (state.dayTimelineSuppressClick) {
             event.preventDefault();
@@ -12135,6 +12151,8 @@ function renderDayTimeline() {
         if (minute % 60 === 0) {
           const label = document.createElement("span");
           label.className = "day-time-label";
+          if (minute === 0) label.classList.add("is-day-start");
+          if (minute === 1440) label.classList.add("is-day-end");
           label.style.top = Math.round(minute * minuteHeight) + "px";
           label.textContent = dayTimelineTime(minute);
           timeline.appendChild(label);
@@ -12150,13 +12168,15 @@ function renderDayTimeline() {
         const client = todoClientCalendarName(todo);
         const event = document.createElement("div");
         event.className = "day-timeline-event todo-status-color " + todoStatusClass(todo.status) + (todoChangeNotice(todo) ? " has-change-notice" : "");
+        const urgency = taskUrgencyLabel(todo);
+        if (urgency) event.classList.add("urgent");
         if (todo._taskGroup) event.classList.add("task-group-cal");
         event.dataset.todoId = todo.id;
         event.dataset.start = dayTimelineTime(startMinute);
         event.dataset.end = dayTimelineTime(endMinute);
         event.tabIndex = 0;
         event.setAttribute("role", "button");
-        event.setAttribute("aria-label", (todo.status === "material" ? "Dostava materiala" : todoAssigneeNames(todo)) + "; " + todo.title + ", " + dayTimelineTime(startMinute) + " do " + dayTimelineTime(endMinute) + (todoChangeNotice(todo) ? ". Spremenjeno." : ""));
+        event.setAttribute("aria-label", (urgency ? urgency + "; " : "") + (todo.status === "material" ? "Dostava materiala" : todoAssigneeNames(todo)) + "; " + todo.title + ", " + dayTimelineTime(startMinute) + " do " + dayTimelineTime(endMinute) + (todoChangeNotice(todo) ? ". Spremenjeno." : ""));
         if (todoChangeNotice(todo)) event.title = todoChangeNoticeText(todo);
         // Small vertical gap keeps touching events visually separate and easier to grab.
         event.style.top = (Math.round(startMinute * minuteHeight) + 1) + "px";
@@ -12298,17 +12318,20 @@ function setDayTimelineZoom(nextMinuteHeight, clientY = null) {
       const viewportY = clientY === null
         ? scroll.clientHeight / 2
         : Math.max(0, Math.min(scroll.clientHeight, clientY - rect.top));
-      const anchorMinute = (scroll.scrollTop + viewportY) / oldHeight;
+      const previousTop = scroll.scrollTop;
+      const anchorInTimeline = previousTop + viewportY - $("dayTimeline").offsetTop;
       state.dayTimelineMinuteHeight = nextHeight;
       renderDayTimeline();
-      scroll.scrollTop = Math.max(0, anchorMinute * nextHeight - viewportY);
+      // The all-day list is outside the zoomed timeline, but shares its scroll.
+      scroll.scrollTop = anchorInTimeline < 0 ? previousTop
+        : Math.max(0, $("dayTimeline").offsetTop + anchorInTimeline * nextHeight / oldHeight - viewportY);
     }
 
 function fitDayTimeline() {
       const scroll = $("dayTimelineScroll");
       const hours = dayTimelineIsFullDay() ? 15 : 24;
       setDayTimelineZoom(scroll.clientHeight / (hours * 60), scroll.getBoundingClientRect().top);
-      scroll.scrollTop = hours === 24 ? 0 : 5 * 60 * state.dayTimelineMinuteHeight;
+      scroll.scrollTop = $("dayTimeline").offsetTop + (hours === 24 ? 0 : 5 * 60 * state.dayTimelineMinuteHeight);
     }
 
 function openDayTimeline(date, { includeArchived = false, viewSnapshot = null, workerFilter = null } = {}) {
@@ -12341,7 +12364,7 @@ function openDayTimeline(date, { includeArchived = false, viewSnapshot = null, w
         const scroll = $("dayTimelineScroll");
         state.dayTimelineMinuteHeight = restoreView?.minuteHeight ?? Math.max(0.35, Math.min(2.4, scroll.clientHeight / 900));
         renderDayTimeline();
-        scroll.scrollTop = restoreView?.scrollTop ?? 5 * 60 * state.dayTimelineMinuteHeight;
+        scroll.scrollTop = restoreView?.scrollTop ?? ($("dayAllDay").classList.contains("hidden") ? 5 * 60 * state.dayTimelineMinuteHeight : 0);
         scroll.scrollLeft = restoreView?.scrollLeft ?? 0;
       });
     }
@@ -12618,6 +12641,9 @@ function dayTimelinePointerMetrics() {
     }
 
 function startDayTimelineViewportPointer(event) {
+      // All-day cards handle their own tap, hold and touch scroll arbitration.
+      if (event.target.closest(".day-all-day-item")) return;
+      const startedInAllDay = Boolean(event.target.closest("#dayAllDay"));
       const eventCard = event.target.closest(".day-timeline-event");
       const candidate = state.dayTimelineInteraction;
       const pendingEventHold = eventCard && candidate?.pointerId === event.pointerId && !candidate.touchReady;
@@ -12642,6 +12668,7 @@ function startDayTimelineViewportPointer(event) {
           startY: event.clientY,
           lastX: event.clientX,
           lastY: event.clientY,
+          startedInAllDay,
           tapTodoId: eventCard?.dataset.todoId || "",
           moved: false
         };
@@ -12686,11 +12713,13 @@ function finishDayTimelineViewportPointer(event) {
       const gesture = state.dayTimelineGesture;
       const horizontalSwipe = gesture?.type === "pan"
         && gesture.pointerId === event.pointerId
+        && !gesture.startedInAllDay
         && gesture.moved
         && Math.abs(event.clientX - gesture.startX) >= 60
         && Math.abs(event.clientX - gesture.startX) > Math.abs(event.clientY - gesture.startY);
       const isEmptyTap = gesture?.type === "pan"
         && gesture.pointerId === event.pointerId
+        && !gesture.startedInAllDay
         && !gesture.moved
         && !gesture.tapTodoId
         && !event.target.closest(".day-timeline-event");
@@ -13488,13 +13517,13 @@ function renderTodoItems() {
       const todos = sortedTodosForMode(contextTodos());
       const showManualSections = isManualTodoMode();
       const board = showManualSections ? taskGroupUi.board(todos) : null;
+      const roots = board ? [...todos.filter(todo => !board.byEvent.has(todoEventId(todo))), ...board.cards].sort(todoManualCategorySort) : todos;
 
-      if (todos.length === 0 && !board?.cards.length) {
+      if (!roots.length) {
         items.innerHTML = `<p class="todo-meta">Ni opravil za ta izbor.</p>`;
         return;
       }
 
-      const roots = board ? [...todos.filter(todo => !board.byEvent.has(todoEventId(todo))), ...board.cards].sort(todoManualCategorySort) : todos;
       const topEntries = showManualSections ? todoManualDisplayEntries(roots) : roots.map((todo) => ({ todo, bucket: "", orderingReference: false }));
       const todoDisplayEntries = topEntries.flatMap(entry => entry.todo._taskGroup ? [
         entry, ...board.childRows.get(entry.todo.groupId).map(todo => ({ todo, parentGroupId: entry.todo.groupId, orderingReference: false }))
@@ -13572,7 +13601,7 @@ function renderTodoItems() {
                       : `<span class="todo-chip todo-change-chip" title="${escapeHtml(todoChangeNoticeText(todo))}">${escapeHtml(todoChangeNoticeLabel(todo))}</span>`
                     : ""}
                   ${isImportedTodo(todo) ? '<span class="todo-chip todo-imported-chip">Uvo&#382;eno</span>' : ""}
-                  ${todoUsesTextOrdering(todo) && !manualOrderingStatusIds.has(todo.status) ? '<span class="todo-chip todo-ordering-chip">naro&#269;i</span>' : ""}
+                  ${todoUsesTextOrdering(todo) && !manualOrderingStatusIds.has(todo.status) ? '<span class="todo-chip todo-ordering-chip todo-status-order">naro&#269;i</span>' : ""}
                 </div>
                 <div class="todo-client-name">${escapeHtml(todo.client || "")}</div>
               </div>
@@ -14326,14 +14355,15 @@ function renderSearchContent() {
       const renderedGroups = new Map();
       function groupResult(group) {
         if (renderedGroups.has(group.id)) return renderedGroups.get(group.id);
+        const urgency = taskUrgencyLabel(taskGroupUi.card(group));
         const section = document.createElement("section");
         section.className = "search-task-group";
         section.dataset.searchGroupId = group.id;
         section.innerHTML = `
-          <div class="result search-task-group-header">
+          <div class="result search-task-group-header${urgency ? " urgent" : ""}">
             <button class="search-result-open" type="button" aria-label="Odpri skupino: ${escapeHtml(group.title)}">
               ${taskActionIcons.group}<strong>${escapeHtml(group.title)}</strong>
-              <span class="todo-meta">${escapeHtml(["Skupina", todoDateTimeLabel(group)].filter(Boolean).join(" · "))}</span>
+              <span class="todo-meta">${escapeHtml([urgency || "Skupina", todoDateTimeLabel(group)].filter(Boolean).join(" · "))}</span>
             </button>
             <button class="search-result-locate icon-btn" type="button" title="Pokaži v seznamu" aria-label="Pokaži skupino v seznamu: ${escapeHtml(group.title)}">${taskActionIcons.locate}</button>
           </div>`;

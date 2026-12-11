@@ -311,7 +311,7 @@ test("zahtevek za dopolnitev uporabnika jasno vodi od pošiljanja do potrditve",
 test("večdnevno opravilo ima ločen datum do in se prikaže skozi cel razpon", async () => {
   const html = await readAppHtml();
   assert.match(html, /id="todoFormEndDate"/);
-  assert.match(html, /id="setTodoFormEndDateTomorrow"/);
+  assert.match(html, /id="setTodoFormEndDateToday" type="button">Danes<\/button>/);
   assert.match(html, /id="advanceTodoFormEndDate"/);
   assert.match(html, /function todoEndDate\(todo\)/);
   assert.match(html, /function todoOccursOnDate\(todo, date\)/);
@@ -418,14 +418,17 @@ test("client billing filter, back navigation confirmation and scoped late mail a
 });
 test("dnevni pregled varno vleče enodnevno opravilo brez ure v 15-minutno časovnico", async () => {
   const html = await readAppHtml();
-  assert.match(html, /function beginDayAllDayPointerDrag\(event, todo\)/);
+  assert.match(html, /function beginDayAllDayPointerDrag\(event, todo, movableToTimeline\)/);
+  assert.match(html, /const movable = movableToTimeline && !state\.dayTimelineSaving/);
+  assert.match(html, /if \(!movable\) return;\s*interaction\.holdTimer = setTimeout/);
   assert.match(html, /touchHoldRequired = event\.pointerType === "touch"/);
   assert.match(html, /setTimeout\(\(\) => \{[\s\S]*?\}, 400\)/);
   assert.match(html, /function dayAllDayDropTarget\(clientY\)/);
+  assert.match(html, /if \(clientY < timelineRect\.top \|\| clientY > timelineRect\.bottom\) return null;/);
   assert.match(html, /Math\.floor\([^\n]*\/ 15\) \* 15/);
   assert.match(html, /Spusti: \$\{dayTimelineTime\(target\.startMinute\)\}/);
   assert.match(html, /saveDayTimelineDraft\(interaction\.todo, dayTimelineTime\(target\.startMinute\), dayTimelineTime\(target\.endMinute\), state\.dayTimelineDate\)/);
-  assert.match(html, /const movableToTimeline = !todo\._absence && !todoIsMultiDayCalendarSpan\(todo\)/);
+  assert.match(html, /const movableToTimeline = !todo\._absence && !todo\._taskGroup && !todoIsMultiDayCalendarSpan\(todo\)/);
   assert.match(html, /\.day-timeline-event\.is-drop-preview/);
 });
 test("večdnevno opravilo dobi povezani mesečni trak in varne kontrole vnosa", async () => {
@@ -516,7 +519,9 @@ test("mese\u010dni in dnevni pogled ohranita berljivost nujnih in zaklju\u010den
   assert.match(html, /\.day-todo\.done\.todo-status-execution/);
   assert.match(html, /\.day-todo\.urgent/);
   assert.match(html, /\.day-multiday-event\.urgent\.is-span-start/);
-  assert.match(html, /todo\.urgent \? 'urgent' : ''/);
+  assert.match(html, /const urgency = taskUrgencyLabel\(todo\)/);
+  assert.match(html, /urgency \? 'urgent' : ''/);
+  assert.match(html, /\.task-group-cal\.todo-status-color:not\(\.urgent\)/);
   assert.match(html, /function dayTimelineResizeModeAtPointer\(/);
   assert.match(html, /const handle = event\.target\?\.closest\?\.\("\.day-resize-handle"\)/);
   assert.match(html, /handle && eventElement\.contains\(handle\) && event\.clientX >= bounds\.left \+ bounds\.width \/ 2/);

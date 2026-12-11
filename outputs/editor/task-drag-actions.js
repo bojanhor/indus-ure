@@ -238,7 +238,19 @@ function createTaskDragActions() {
       if (current.kind === "todo") {
         const todo = current.items.find(item => item.id === choice);
         if (!todo) return;
-        await moveToGroup(todo, { groupId: current.group.id });
+        const fromGroupId = taskGroupUi.currentGroupId(todo);
+        if (fromGroupId === current.group.id) throw Error("Opravilo je že v tej skupini.");
+        if (fromGroupId) {
+          const source = state.taskGroups.find(group => group.id === fromGroupId);
+          const sourceLabel = source ? `skupine »${source.title}«` : "druge skupine";
+          if (!await showAppConfirm(`Premaknem opravilo »${todo.title || "Brez naslova"}« iz ${sourceLabel} v skupino »${current.group.title}«?`, {
+            title: "Premik opravila med skupinama", confirmLabel: "Prestavi"
+          })) return;
+          if (!dialog.open || selection !== current) return;
+        }
+        // Keep the source that was shown in the confirmation. The server
+        // rejects the move if membership changed in the meantime.
+        await moveToGroup(todo, { groupId: current.group.id, fromGroupId });
       } else {
         await moveToGroup(current.todo, {
           fromGroupId: current.fromGroupId, groupId: removing ? "" : choice,
