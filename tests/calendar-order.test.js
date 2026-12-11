@@ -22,3 +22,14 @@ test("ordering rejects foreign, timed, multi-day, other-day and edit-locked even
   assert.equal(order.reorder(db, worker, { sourceId: "a", targetId: "private" }).status, 403);
   assert.equal(order.reorder(db, worker, { sourceId: "a", targetId: "b" }, () => true).status, 409);
 });
+
+test("boss reorder respects a filtered day without moving any undisplayed slot", () => {
+  const db = { todos: [todo("a", { calendarOrder: 1 }), todo("hidden", { calendarOrder: 2 }), todo("b", { calendarOrder: 3 })] };
+  const boss = { id: "bojan", role: "boss" };
+  const before = structuredClone(db);
+  assert.equal(order.reorder(db, boss, { sourceId: "b", targetId: "hidden", visibleIds: ["a", "b"] }).status, 403);
+  assert.equal(order.reorder(db, boss, { sourceId: "b", targetId: "a", visibleIds: "a,b" }).status, 400);
+  assert.deepEqual(db, before);
+  assert.deepEqual(order.reorder(db, boss, { sourceId: "b", targetId: "a", visibleIds: ["a", "b"] }), { changed: true });
+  assert.deepEqual(db.todos.map(t => [t.id, t.calendarOrder]), [["a", 3], ["hidden", 2], ["b", 1]]);
+});

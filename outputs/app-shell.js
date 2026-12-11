@@ -12,6 +12,7 @@ const browserModules = [
   ["editor/task-groups", "editor/task-groups.js"],
   ["editor/task-drag-actions", "editor/task-drag-actions.js"],
   ["calendar-order", "calendar-order.js"],
+  ["editor/month-day-order", "editor/month-day-order.js"],
   ["calendar-dates", "calendar-dates.js"],
   ["payroll-travel", "payroll-travel.js"],
   ["editor/absences", "editor/absences.js"],

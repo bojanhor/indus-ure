@@ -17,6 +17,12 @@ const CalendarOrder = (() => {
       || groupId(a).localeCompare(groupId(b));
   }
   function reorder(db, user, input, lockConflict = () => null) {
+    const filter = input.visibleIds;
+    if (filter !== undefined && (!Array.isArray(filter) || filter.length > 500
+      || filter.some(id => typeof id !== "string" || !id || id.length > 128))) {
+      return { status: 400, error: "Seznam vidnih opravil ni veljaven." };
+    }
+    const visibleIds = filter ? new Set(filter) : null;
     const byId = new Map((db.todos || []).map(todo => [todo.id, todo]));
     const source = byId.get(input.sourceId), target = byId.get(input.targetId);
     if (!eligible(source) || !eligible(target) || source.date !== target.date || groupId(source) === groupId(target)) {
@@ -28,10 +34,12 @@ const CalendarOrder = (() => {
       if (!groups.has(id)) groups.set(id, []);
       groups.get(id).push(todo);
     }
-    const visible = group => user.role === "boss" || group.some(todo => todo.syncUser === user.id || todo.createdBy === user.id);
+    const canAccess = group => user.role === "boss" || group.some(todo => todo.syncUser === user.id || todo.createdBy === user.id);
+    const visible = group => canAccess(group) && (!visibleIds || group.some(todo => visibleIds.has(todo.id)));
     for (const item of [source, target]) {
-      if (!visible(groups.get(groupId(item)))) return { status: 403, error: "Tega vrstnega reda ne smeš spreminjati." };
-      for (const todo of groups.get(groupId(item))) {
+      const group = groups.get(groupId(item));
+      if (!visible(group)) return { status: 403, error: "Tega vrstnega reda ne smeš spreminjati." };
+      for (const todo of group) {
         const lock = lockConflict(todo);
         if (lock) return { status: 409, error: "Opravilo trenutno ureja drug uporabnik. Poskusi pozneje." };
       }
