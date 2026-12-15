@@ -22,7 +22,7 @@
     "pdfjs-dist": "5.1.91",
     "pdfkit": "^0.16.0",
     "pg": "^8.13.1",
-    "unzipper": "^0.12.3"
+    "unzipper": "^0.12.5"
   },
   "engines": {
     "node": ">=20"
