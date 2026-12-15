@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Manual operator installation ONLY, from a locally reviewed git archive.
+# Never called on a dependency PR by the updater.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+[[ $EUID = 0 && $# = 1 && $1 =~ ^[0-9a-f]{40}$ ]] || exit 2
+cd "/opt/indus-ure/releases/$1"
+[[ $(pwd -P) == "/opt/indus-ure/releases/$1" ]] || exit 3
+[[ -z $(find . \( ! -user root -o -perm /022 -o -type l \) -print -quit) ]] || exit 3
+if ! id -u indus-ure-patch >/dev/null 2>&1; then
+  useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin indus-ure-patch
+fi
+[[ $(id -u indus-ure-patch) != 0 && $(getent passwd indus-ure-patch | cut -d: -f7) == /usr/sbin/nologin ]] || exit 4
+install -d -o root -g root -m 0755 /usr/local/lib/indus-ure-security /var/lib/indus-ure-security
+install -o root -g root -m 0644 scripts/security-{runner,merge,update,mail}.js /usr/local/lib/indus-ure-security/
+install -o root -g root -m 0755 scripts/server/security-{activate,build,qa,qa-inner} /usr/local/sbin/
+install -o root -g root -m 0644 deploy/indus-ure-security{,-watch}.{service,timer} /etc/systemd/system/
+install -d -m 0755 /etc/systemd/system/indus-ure.service.d
+install -o root -g root -m 0644 deploy/indus-ure-security.conf /etc/systemd/system/indus-ure.service.d/30-security-status.conf
+systemctl daemon-reload
+systemd-analyze verify /etc/systemd/system/indus-ure-security{,-watch}.{service,timer}
+echo "Tools installed, timers must be enabled after QA and first approval request."

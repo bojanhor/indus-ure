@@ -6,7 +6,8 @@ const path = require("path");
 const test = require("node:test");
 const { dumpConsistentDatabase, upsertReadableCsv } = require("../scripts/backup-indus-ure");
 const { renderReadableCsv, durationMinutes, STATUS_LABELS } = require("../scripts/backup-readable-csv");
-const { installRestoredMedia } = require("../outputs/server");
+const { finished } = require("node:stream/promises");
+const { sendBrowserBackup, extractBrowserRestoreZip, installRestoredMedia } = require("../outputs/server");
 const { runBackupRetention, backupCleanupIssue } = require("../outputs/backup-status");
 
 function verifiedBackup() {
@@ -73,6 +74,27 @@ test("unverified or failed backups never run cleanup or masquerade as cleanup wa
   }
   assert.equal(backupCleanupIssue({ status: "failed", cleanupStatus: "warning" }), null);
   assert.equal(backupCleanupIssue({ status: "success" }), null); // legacy records
+});
+
+test("browser ZIP round-trips metadata and nested media through the actual exporter and importer", async t => {
+  const root = fs.mkdtempSync(path.join(require("os").tmpdir(), "indus-browser-zip-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const media = path.join(root, "media"), stage = path.join(root, "restore"), file = path.join(root, "backup.zip");
+  const storageKey = "objects/ab/file.bin";
+  const data = Buffer.from([0, 13, 10, 255]);
+  fs.mkdirSync(path.dirname(path.join(media, storageKey)), { recursive: true });
+  fs.writeFileSync(path.join(media, storageKey), data);
+  const response = fs.createWriteStream(file);
+  response.writeHead = (status, headers) => {
+    assert.equal(status, 200);
+    assert.equal(headers["Content-Type"], "application/zip");
+  };
+  const db = { attachments: { a: { storageKey } }, todos: [{ title: "Črpalka" }] };
+  await Promise.all([finished(response), sendBrowserBackup(response, db, media)]);
+  const { snapshot } = await extractBrowserRestoreZip(file, stage);
+  assert.deepEqual(snapshot.todos, db.todos);
+  assert.deepEqual(snapshot.attachments, db.attachments);
+  assert.deepEqual(fs.readFileSync(path.join(stage, "media", storageKey)), data);
 });
 
 test("browser restore retains live media and rejects conflicting immutable content", async () => {

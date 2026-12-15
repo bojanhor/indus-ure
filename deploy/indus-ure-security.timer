@@ -1,0 +1,10 @@
+[Unit]
+Description=INDUS Ure | poll active approval, scan installed dependencies every four hours
+
+[Timer]
+OnCalendar=*-*-* *:00/5:00
+Persistent=true
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

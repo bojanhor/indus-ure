@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Trusted host code. Build just the two manifests, never run package hooks.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+[[ $EUID = 0 && $# = 1 && $1 =~ ^[a-f0-9]{40}$ ]] || exit 2
+candidate=/opt/indus-ure/releases/$1
+[[ $(realpath -e "$candidate") == "$candidate" && ! -e $candidate/node_modules ]] || exit 3
+[[ -z $(find "$candidate" \( ! -user root -o -perm /022 -o -type l \) -print -quit) ]] || exit 4
+stage=$(mktemp -d /opt/indus-ure/.stage-XXXXXXXX)
+trap 'rm -rf -- "$stage"' EXIT
+install -m 0644 "$candidate/package.json" "$candidate/package-lock.json" "$stage/"
+chown indus-ure-patch "$stage"
+systemd-run --quiet --wait --collect --pipe -p User=indus-ure-patch -p "WorkingDirectory=$stage" \
+  -p "ReadWritePaths=$stage" -p PrivateTmp=yes -p PrivateDevices=yes -p NoNewPrivileges=yes \
+  -p ProtectSystem=strict -p ProtectHome=yes -p MemoryMax=512M -p TasksMax=100 -p RuntimeMaxSec=5min \
+  /usr/bin/env -i HOME=/tmp PATH=/usr/bin:/bin /usr/bin/npm ci --omit=dev --ignore-scripts \
+  --no-bin-links --no-fund --no-audit --registry=https://registry.npmjs.org/
+chown root:root "$stage"
+[[ -d $stage/node_modules && ! -L $stage/node_modules ]] || exit 5
+[[ -z $(find "$stage/node_modules" ! -type d ! -type f -print -quit) ]] || exit 5
+chown -R root:root "$stage/node_modules"
+chmod -R u=rwX,go=rX "$stage/node_modules"
+mv -T "$stage/node_modules" "$candidate/node_modules"

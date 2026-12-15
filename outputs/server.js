@@ -9,7 +9,6 @@ const { pipeline } = require("stream/promises");
 const { execFile } = require("child_process");
 const { promisify } = require("util");
 const PDFDocument = require("pdfkit");
-const archiver = require("archiver");
 const { renderAppShell } = require("./app-shell");
 const { backupCleanupIssue } = require("./backup-status");
 const planningCalendar = require("./planning-calendar");
@@ -4860,10 +4859,15 @@ function browserBackupState(db) {
   };
 }
 
-async function sendBrowserBackup(res, db) {
-  const archiver = require("archiver");
+async function createZipArchive() {
+  // Archiver 8 is ESM; import lazily so all supported Node 20 builds can load it.
+  const { ZipArchive } = await import("archiver");
+  return new ZipArchive({ zlib: { level: 9 } });
+}
+
+async function sendBrowserBackup(res, db, mediaDir = MEDIA_DIR) {
   const filename = `indus-ure-data-${new Date().toISOString().slice(0, 10)}.zip`;
-  const archive = archiver("zip", { zlib: { level: 9 } });
+  const archive = await createZipArchive();
   archive.on("error", (error) => res.destroy(error));
   res.writeHead(200, securityHeaders({
     "Content-Type": "application/zip",
@@ -4872,7 +4876,7 @@ async function sendBrowserBackup(res, db) {
   }));
   archive.pipe(res);
   archive.append(JSON.stringify(browserBackupState(db), null, 2), { name: "metadata.json" });
-  if (fs.existsSync(MEDIA_DIR)) archive.directory(MEDIA_DIR, "media");
+  if (fs.existsSync(mediaDir)) archive.directory(mediaDir, "media");
   await archive.finalize();
 }
 
@@ -4911,9 +4915,11 @@ async function extractBrowserRestoreZip(zipFile, directory) {
   if (!zip.files.length || zip.files.length > MAX_BROWSER_RESTORE_FILES) throw new Error("ZIP ima neveljavno število datotek.");
   let total = 0;
   for (const entry of zip.files) {
-    const relative = safeRestoreRelativePath(entry.path);
-    if (!relative || (!relative.startsWith("media/") && relative !== "metadata.json")) throw new Error("ZIP vsebuje nedovoljeno pot.");
-    if (entry.type === "Directory") continue;
+    // Archive directory entries end in a separator; regular files never may.
+    const isDirectory = entry.type === "Directory";
+    const relative = safeRestoreRelativePath(isDirectory ? entry.path.replace(/[/\\]$/, "") : entry.path);
+    if (!relative.startsWith("media/") && relative !== (isDirectory ? "media" : "metadata.json")) throw new Error("ZIP vsebuje nedovoljeno pot.");
+    if (isDirectory) continue;
     const size = Number(entry.uncompressedSize || 0);
     total += size;
     if (!Number.isFinite(size) || total > MAX_BROWSER_RESTORE_BYTES) throw new Error("Razširjena varnostna kopija je prevelika.");
@@ -5253,6 +5259,7 @@ async function runOperationalMonitor() {
   if (rssMb > MONITOR_MAX_RSS_MB) {
     issues.push({ code: "memory-high", severity: "warning", title: "Poraba pomnilnika je visoka", message: `Proces INDUS URE porabi ${Math.round(rssMb)} MB RAM.` });
   }
+  issues.push(...await require("./security-status").readSecurityAlerts(process.env.INDUS_SECURITY_STATUS_FILE));
   for (const issue of issues) await recordOperationalAlert(issue);
   if (DATABASE_URL) {
     try {
@@ -8462,7 +8469,7 @@ const {
     xlsxSheetXml: (...args) => xlsxSheetXml(...args),
     xlsxTimeSerial: (...args) => xlsxTimeSerial(...args),
     moduleValues: {
-      get archiver() { return archiver; },
+      get archiver() { return createZipArchive; },
       get CLIENT_REPORT_DOWNLOAD_TICKET_TTL_MS() { return CLIENT_REPORT_DOWNLOAD_TICKET_TTL_MS; },
       get clientReportDownloadTickets() { return clientReportDownloadTickets; },
       get crypto() { return crypto; },
@@ -8610,6 +8617,8 @@ module.exports = {
   entryEditLockConflict,
   buildCalendarIcs,
   browserBackupState,
+  sendBrowserBackup,
+  extractBrowserRestoreZip,
   restoredBrowserState,
   buildPayrollSnapshot,
   upsertSettlementCorrections,
