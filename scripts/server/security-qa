@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Install as root:root, 0755 in /usr/local/sbin, together with security-qa-inner.
+# Never source the application environment or execute code from the release here.
+set -euo pipefail
+umask 077
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+[[ $EUID == 0 && $# == 1 && $1 =~ ^[0-9a-f]{40}$ ]] || exit 2
+release=$1
+base=/opt/indus-ure
+candidate="$base/releases/$release"
+previous=$(realpath -e "$base/current")
+inner=/usr/local/sbin/security-qa-inner
+[[ $previous =~ ^/opt/indus-ure/releases/[0-9a-f]{7,40}$ && $previous != "$candidate" ]] || exit 3
+[[ -f $inner && ! -L $inner && $(stat -c %u "$inner") == 0 ]] || exit 3
+[[ $(realpath -e "$candidate") == "$candidate" && -f $candidate/scripts/postgres-integration.js ]] || exit 3
+# The updater publishes immutable, root-owned directories, including node_modules.
+[[ -z $(find "$candidate" \( ! -user root -o \( ! -type l -perm /022 \) \) -print -quit) ]] || exit 3
+exec 9>/run/lock/indus-ure-security-qa.lock
+flock -n 9 || exit 7
+proof_dir=/var/lib/indus-ure/qa
+install -d -o root -g root -m 0755 "$proof_dir"
+proof="$proof_dir/$release.sha256"
+rm -f -- "$proof"
+digest() {
+  (cd "$candidate" && find outputs scripts tests package.json package-lock.json -type f -print0 |
+    sort -z | xargs -0 sha256sum | sha256sum | awk '{print $1}')
+}
+before=$(digest)
+work=$(mktemp -d /var/tmp/indus-ure-security-qa-XXXXXXXX)
+trap 'rm -rf -- "$work"' EXIT
+jail="$work/root"
+install -d -m 0755 "$jail" "$jail"/{dev,proc,sys,run,home,root,tmp,var/tmp,etc,work,usr/{bin,lib,lib64,share}} "$jail$candidate" "$jail$previous"
+# umask 077 also applies to the implicit parent directories of the bind
+# mounts. The enclosing work directory stays 0700 on the host.
+find "$jail" -type d -exec chmod 0755 {} +
+ln -s usr/bin "$jail/bin"
+ln -s usr/lib "$jail/lib"
+ln -s usr/lib64 "$jail/lib64"
+ln -s "$previous" "$jail$base/current"
+ln -s ../work/passwd "$jail/etc/passwd"
+ln -s ../work/group "$jail/etc/group"
+printf 'passwd: files\ngroup: files\nhosts: files\n' > "$jail/etc/nsswitch.conf"
+printf '127.0.0.1 localhost\n::1 localhost\n' > "$jail/etc/hosts"
+chmod 0644 "$jail/etc/hosts" "$jail/etc/nsswitch.conf"
+install -m 0555 "$inner" "$jail/qa"
+
+# One read-only snapshot. Keep oauth/session data out of the sandbox even
+# though its network and files are private. Only the trusted host tools here
+# may contact the production PostgreSQL socket. No package imports.
+pg=(runuser -u postgres -- env -i PATH=/usr/lib/postgresql/18/bin:/usr/bin:/bin LC_ALL=C.UTF-8)
+sql=(psql -X -qAt -v ON_ERROR_STOP=1 -d indus_ure)
+cd /
+coproc TX { exec "${pg[@]}" "${sql[@]}"; }
+txpid=$TX_PID
+printf 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SELECT pg_export_snapshot();\n' >&"${TX[1]}"
+read -r snapshot <&"${TX[0]}"
+[[ $snapshot =~ ^[0-9A-Fa-f-]+$ ]] || exit 5
+"${pg[@]}" pg_dump --no-owner --no-acl --snapshot="$snapshot" --lock-wait-timeout=5s \
+  --exclude-table-data=public.indus_{sessions,users,meta,notifications,backup_runs,access_attempts} \
+  indus_ure > "$work/clone.sql"
+"${pg[@]}" "${sql[@]}" -v snapshot="$snapshot" <<'SQL' | "${pg[@]}" node -e '
+const redact = value => Array.isArray(value) ? value.map(redact)
+  : value && typeof value === "object" ? Object.fromEntries(Object.entries(value)
+    .filter(([k]) => !/^(google|calendarfeeds)$|token|password|secret|credential|authorization|cookie|session|private.?key/i.test(k))
+    .map(([k, v]) => [k, redact(v)])) : value;
+const hex = s => "convert_from(decode(\x27" + Buffer.from(s).toString("hex") + "\x27,\x27hex\x27),\x27UTF8\x27)";
+const rows = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+for (const [table, key, list] of [["indus_users","id",rows.users],["indus_meta","key",rows.meta]]) {
+  if (!list?.length) throw Error("Missing QA snapshot rows");
+  for (const row of list) console.log(`INSERT INTO public.${table} (${key},data) VALUES (${hex(row[key])},${hex(JSON.stringify(redact(row.data)))}::jsonb);`);
+}' >> "$work/clone.sql"
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SET TRANSACTION SNAPSHOT :'snapshot';
+SELECT json_build_object('users',(SELECT json_agg(t) FROM (SELECT id,data FROM public.indus_users) t),
+  'meta',(SELECT json_agg(t) FROM (SELECT key,data FROM public.indus_meta
+  WHERE key IN ('application','storage_version','storage_revision')) t));
+COMMIT;
+SQL
+printf 'COMMIT;\n\\q\n' >&"${TX[1]}"
+wait "$txpid"
+
+# No host /run, /etc, /var, /home, other releases or production identities.
+# Feed only the sanitized clone over stdin. The sandbox has no writable bind.
+systemd-run --quiet --collect --wait --pipe --service-type=exec \
+  -p "RootDirectory=$jail" -p MountAPIVFS=yes -p DynamicUser=yes -p User=indus-ure-secqa \
+  -p "BindReadOnlyPaths=/usr/bin /usr/lib -/usr/lib64 /usr/share $candidate $previous" \
+  -p TemporaryFileSystem=/work:rw,mode=1777,size=512M,nosuid,nodev -p ReadWritePaths=/work \
+  -p PrivateNetwork=yes -p PrivatePIDs=yes -p PrivateIPC=yes -p PrivateDevices=yes \
+  -p ProtectSystem=strict -p ProtectHome=yes -p NoNewPrivileges=yes -p 'CapabilityBoundingSet=' \
+  -p ProtectKernelTunables=yes -p ProtectKernelModules=yes -p ProtectControlGroups=yes \
+  -p RestrictNamespaces=yes -p 'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6' \
+  -p LimitCORE=0 -p TasksMax=200 -p MemoryMax=1G -p MemoryHigh=800M -p MemorySwapMax=256M \
+  -p CPUQuota=100% -p CPUWeight=10 -p IOWeight=10 -p RuntimeMaxSec=20min \
+  /usr/bin/env -i PATH=/usr/lib/postgresql/18/bin:/usr/bin:/bin LC_ALL=C.UTF-8 TZ=Europe/Ljubljana \
+    /usr/bin/bash /qa "$release" < "$work/clone.sql" || {
+    code=$?
+    echo "Security QA failed ($code); no proof issued." >&2
+    exit "$code"
+  }
+[[ $(realpath -e "$base/current") == "$previous" && $(digest) == "$before" ]] || exit 6
+printf '%s\n' "$before" > "$work/proof"
+install -o root -g root -m 0644 "$work/proof" "$proof"
+echo "Security QA passed: npm, PostgreSQL, restore, recovery, upgrade & rollback ($release)"

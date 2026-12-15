@@ -1,0 +1,7 @@
+[Unit]
+Description=INDUS Ure | detect stale security checks
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/flock -w 120 /run/lock/indus-ure-security.lock /usr/bin/node /usr/local/lib/indus-ure-security/security-runner.js watch
+TimeoutStartSec=5min

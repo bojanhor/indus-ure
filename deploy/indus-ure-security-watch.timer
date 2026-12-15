@@ -1,0 +1,9 @@
+[Unit]
+Description=INDUS Ure | daily security automation watchdog
+
+[Timer]
+OnCalendar=*-*-* 08:15:00 Europe/Ljubljana
+Persistent=true
+
+[Install]
+WantedBy=timers.target

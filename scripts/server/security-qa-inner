@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Only in the disposable security-qa systemd root. Report a stage code, never
+# forward candidate output (including production clone data) to any host log.
+set -euo pipefail
+umask 077
+[[ $EUID != 0 && $# == 1 && $1 =~ ^[0-9a-f]{40}$ && -f /qa && ! -e /run/postgresql ]] || exit 20
+exec >/dev/null 2>&1
+stage=21
+trap 'exit "$stage"' ERR
+printf 'secqa:x:%s:%s:QA:/work:/bin/bash\n' "$EUID" "$(id -g)" > /work/passwd
+printf 'secqa:x:%s:\n' "$(id -g)" > /work/group
+chmod 0644 /work/passwd /work/group
+export HOME=/work TMPDIR=/work NODE_ENV=test DISABLE_OPERATIONAL_MONITOR=true
+export npm_config_offline=true npm_config_ignore_scripts=true npm_config_audit=false
+work=$(mktemp -d /work/indus-ure-qa-XXXXXXXX)
+cd "/opt/indus-ure/releases/$1"
+mkdir "$work/media"
+export PGHOST="$work" PGUSER=qa PGPORT=55432
+qa=indus_ure_qa_fresh
+restore=indus_ure_qa_restore
+recovery=indus_ure_qa_recovery
+upgrade=indus_ure_qa_upgrade
+run_check() {
+  DATABASE_URL="postgresql://qa@127.0.0.1:$PGPORT/$1" PG_QA_DATABASE="$1" \
+    PG_QA_REPORT="$work/$3.json" MEDIA_DIR="$work/media" DATA_DIR="$work/data" \
+    node scripts/postgres-integration.js "$2" || exit "$stage"
+}
+stage=22
+initdb --no-sync --auth=trust --encoding=UTF8 --locale=C.UTF-8 -D "$work/db" -U qa
+pg_ctl -D "$work/db" -l "$work/pg.log" -w start \
+  -o "-h 127.0.0.1 -k $work -p $PGPORT -F -c shared_buffers=16MB -c max_connections=35 -c jit=off"
+trap 'pg_ctl -D "$work/db" -m immediate -w stop || true' EXIT
+for db in "$qa" "$restore" "$recovery" "$upgrade"; do createdb "$db"; done
+stage=23
+psql -X -v ON_ERROR_STOP=1 -d "$upgrade"
+exec </dev/null
+stage=24
+npm test
+stage=25
+run_check "$qa" --fresh fresh
+stage=26
+pg_dump -Fc --no-owner --no-acl "$qa" > "$work/qa.dump"
+pg_restore --exit-on-error --no-owner --no-acl -d "$restore" < "$work/qa.dump"
+run_check "$restore" --verify-restore fresh
+stage=27
+pg_restore --exit-on-error --no-owner --no-acl -d "$recovery" < "$work/recovery.dump"
+psql -X -v ON_ERROR_STOP=1 -d "$recovery" < "$work/recovery.sql"
+run_check "$recovery" --verify-recovery fresh
+stage=28
+run_check "$upgrade" --upgrade upgrade

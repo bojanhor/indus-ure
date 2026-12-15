@@ -1,0 +1,10 @@
+[Unit]
+Description=INDUS Ure | check security updates and approved releases
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=LC_ALL=C
+ExecStart=/usr/bin/flock -n /run/lock/indus-ure-security.lock /usr/bin/node /usr/local/lib/indus-ure-security/security-runner.js tick
+TimeoutStartSec=90min
+Nice=10

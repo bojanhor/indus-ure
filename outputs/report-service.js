@@ -126,13 +126,13 @@ async function sendWorkerPayrollXlsx(res, report) {
     "docProps/app.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><Application>INDUS URE</Application><TitlesOfParts><vt:vector size="3" baseType="lpstr"><vt:lpstr>Povzetek</vt:lpstr><vt:lpstr>Vnosi</vt:lpstr><vt:lpstr>Finančni vnosi</vt:lpstr></vt:vector></TitlesOfParts></Properties>`
   };
   const safeWorker = String(report.worker.name || report.worker.id || "delavec").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "delavec";
+  const archive = await moduleValues.archiver();
   res.writeHead(200, securityHeaders({
     "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "Content-Disposition": attachmentContentDisposition(`indus-ure-obracun-${safeWorker}-${report.range.from}-${report.range.to}.xlsx`),
     "Cache-Control": "no-store"
   }));
   await new Promise((resolve, reject) => {
-    const archive = moduleValues.archiver("zip", { zlib: { level: 9 } });
     archive.on("error", reject);
     res.on("finish", resolve);
     archive.pipe(res);
