@@ -891,7 +891,7 @@ test('shared group rights, stale moves, task completion, Google deep links and d
     expect((await move(page, todos['Samo Ibro'].id, first.id)).status).toBe(200);
     await reload(page);
     const parent = page.locator(`.task-group-card[data-task-group-id="${first.id}"]`);
-    await expect(parent.locator('.task-group-toggle')).toContainText('Vsebuje nujno');
+    await expect(parent.locator('.task-group-toggle')).toContainText('Skupina vsebuje nujno opravilo');
     await expect(parent.locator('.task-group-toggle')).not.toContainText('Nujna skupina');
     await expect(parent.locator('.task-group-body .todo-task-title, .task-group-body .todo-summary').first()).toContainText('Samo Bojan');
     expect((await api(page, '/api/todos/reorder', 'POST', {
@@ -910,6 +910,13 @@ test('shared group rights, stale moves, task completion, Google deep links and d
     await expect(worker.locator('#taskGroupTitle')).toHaveText('Uredi skupino');
     await expect(worker.locator('#taskGroupForm [name="title"]')).toHaveValue('Ibro uredil');
     await expect(worker.locator('#taskGroupDialog .task-group-event-link')).toHaveCount(0);
+    await worker.locator('#deleteTaskGroup').click();
+    const warning = worker.locator('#taskGroupDialog .form-validation-error');
+    await expect(warning).toBeVisible();
+    await expect(warning).toContainText('Drugi izvajalci: Bojan');
+    await expect(warning).not.toContainText('Samo Bojan');
+    await expect(worker.locator('#appConfirmDialog')).toBeHidden();
+    expect((await api(page, groupUrl)).result.group.eventIds).toHaveLength(2);
     const openBefore = (await api(page, '/api/todos/' + todos['Samo Ibro'].id)).result.todo;
     const done = await api(page, '/api/todos/' + openBefore.id, 'PUT', {
       ...openBefore, status: 'execution', start: '10:00', end: '11:00', syncUser: 'ibro'

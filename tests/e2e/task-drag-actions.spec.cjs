@@ -43,7 +43,7 @@ async function center(locator) {
   expect(box).not.toBeNull();
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
-async function mouseDrop(page, source, target, hold = false) {
+async function mouseDrop(page, source, target, { hold = false, waitForPanel } = {}) {
   await source.scrollIntoViewIfNeeded();
   const start = await center(source);
   await page.mouse.move(start.x, start.y);
@@ -53,6 +53,7 @@ async function mouseDrop(page, source, target, hold = false) {
   await expect(page.locator('#todoDragActions')).toBeVisible();
   const to = await center(target);
   await page.mouse.move(to.x, to.y, { steps: 7 });
+  if (waitForPanel) await expect(waitForPanel).toBeVisible();
   await page.mouse.up();
   await expect(page.locator('#todoDragActions')).toBeHidden();
 }
@@ -118,8 +119,10 @@ test('month: dropping on the calendar group changes membership, never date, time
   const { source, id } = await seed(page);
   await openMonth(page);
   const task = page.locator('#calendar .day-todo').filter({ hasText: title });
-  const group = page.locator(`#calendar [data-calendar-group-id="${id}"]`);
-  await mouseDrop(page, task, group);
+  const group = page.locator(`#calendar .month-group[data-month-group-id="${id}"]`);
+  await mouseDrop(page, task, group.locator('.month-group-head'), {
+    waitForPanel: group.locator('.month-group-members')
+  });
   await expect.poll(() => groupMembers(page, id)).toEqual([source.assignmentGroupId]);
   const latest = (await call(page, '/api/todos/' + source.id)).data.todo;
   expect(latest).toMatchObject({ date, endDate: date, start: '10:00', end: '11:30', assigneeIds: ['bojan','ibro'] });
@@ -188,7 +191,7 @@ test('daily timed event: held drag opens the group chooser without generating a 
   const { source, id } = await seed(page);
   await page.evaluate(date => openDayTimeline(date), date);
   const card = page.locator('#dayTimelineEvents .day-timeline-event').filter({ hasText: title });
-  await mouseDrop(page, card, action(page, 'group'), true);
+  await mouseDrop(page, card, action(page, 'group'), { hold: true });
   await expect(picker(page)).toBeVisible();
   await page.locator('#todoGroupDropChoice').selectOption(id);
   await page.locator('#todoGroupDropSave').click();
