@@ -38,6 +38,13 @@ function createTaskGroupHttp({ requireUser, readRequestDb, readBody, sendJson, w
     const id = match[1];
     const entry = id && groups.index(db).get(id);
     if (id && !groups.maySeeGroup(entry, user)) { sendJson(res, 404, { error: "Skupina ni na voljo." }); return true; }
+    // Moving a task into the group need not change the group's revision.
+    // Check current membership again on DELETE, even after a successful preview.
+    if (id && (req.method === "DELETE" || (req.method === "GET" && url.searchParams.get("checkDissolve") === "1"))) {
+      const warning = groups.dissolveWarning(db, entry, user);
+      if (warning) { sendJson(res, 403, { error: warning }); return true; }
+      if (req.method === "GET") { sendJson(res, 200, { revision: entry.group.revision }); return true; }
+    }
     if (req.method === "GET") {
       const visible = groups.visible(db, user);
       sendJson(res, 200, id ? { group: visible.find(group => group.id === id) } : { taskGroups: visible });

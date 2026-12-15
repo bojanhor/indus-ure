@@ -22,6 +22,23 @@ const TaskGroups = (() => {
   function maySeeGroup(entry, user) {
     return Boolean(entry && user && (user.role === "boss" || entry.group.ownerId === user.id || entry.todos.some(todo => assigned(todo, user.id))));
   }
+  function dissolveWarning(db, entry, user) {
+    if (user.role === "boss") return "";
+    if (!maySeeGroup(entry, user)) return "Skupina ni na voljo.";
+    // The worker board shows assigned events, not every task the worker once created.
+    // A shared event is visible if ANY of its assignment rows belongs to the viewer.
+    const mine = new Set(entry.todos.filter(todo => assigned(todo, user.id)).map(eventId));
+    const names = new Set();
+    for (const todo of entry.todos) {
+      if (mine.has(eventId(todo))) continue;
+      const worker = db.users?.[todo.syncUser || todo.createdBy];
+      names.add(worker?.name?.trim() || "neznan uporabnik");
+    }
+    if (!names.size) return "";
+    return "Skupine ne moreš razpustiti, ker vsebuje tudi dogodke, ki jih ne vidiš. "
+      + "Drugi izvajalci: " + [...names].sort((a, b) => a.localeCompare(b, "sl")).join(", ")
+      + ". Za razpustitev prosi šefa.";
+  }
   const endDate = item => item.date ? (item.endDate || item.date) : "";
   const sameDates = (a, b) => (a.date || "") === (b.date || "") && endDate(a) === endDate(b);
   const followsDate = (member, todo, group) => member?.inheritDate ?? (!todo.date || sameDates(todo, group));
@@ -106,7 +123,7 @@ const TaskGroups = (() => {
           .map(todo => ({ id: todo.id, title: todo.title })) };
     });
   }
-  return { eventId, eligible, active, idForCard, index, maySeeGroup, maySeeTodo, visible, clean, prune, card, exported,
+  return { eventId, eligible, active, idForCard, index, maySeeGroup, maySeeTodo, dissolveWarning, visible, clean, prune, card, exported,
     sameDates, followsDate, withGroupDate, scheduleIndex, effectiveTodo, calendarTodos, freezeFollowers, updateMembershipDate };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = TaskGroups;

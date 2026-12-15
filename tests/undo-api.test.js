@@ -6,6 +6,36 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const { normalizeDb, undoArrayPatch } = require("../outputs/server");
+const { createUndoService } = require("../outputs/undo-service");
+
+test("Undo ustvaritve ne sme razpustiti skupine s skritim dogodkom", async () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const user = { id: "worker", role: "worker" };
+  const db = {
+    users: { other: { name: "Rok" } },
+    taskGroups: [{ id: "g", ownerId: user.id }],
+    taskGroupMembers: [{ id: "hidden", groupId: "g" }],
+    todos: [{ id: "hidden", syncUser: "other", title: "Zasebno" }]
+  };
+  const { handleUndoJournal } = createUndoService({
+    moduleValues: { UNDO_JOURNAL_SCHEMA_VERSION: 2, UNDO_ARRAY_SNAPSHOT_KEYS: ["taskGroups"],
+      UNDO_VALUE_SNAPSHOT_KEYS: [], UNDO_MAX_PATCH_BYTES: 4096, UNDO_JOURNAL_LIMIT: 20 },
+    cleanUserId: String, cleanAuditLogText: String, cleanAuditActorName: String,
+    requireUser: async () => user, readBody: async () => ({ confirm: true }), readRequestDb: async () => db,
+    writeDbAsync: () => assert.fail("Zavrnjeni Undo ne sme pisati"),
+    sendJson: (res, status, data) => Object.assign(res, { status, data })
+  });
+  for (const taskGroups of [{ changes: [{ id: "g", before: null }] }, { replace: [] }]) {
+    db.undoJournal = [{ id, actorId: user.id, patch: { version: 2, arrays: { taskGroups } } }];
+    const res = {};
+    await handleUndoJournal({ method: "POST" }, res, { pathname: "/api/undo-journal/" + id });
+    assert.equal(res.status, 403);
+    assert.match(res.data.error, /Rok/);
+    assert.doesNotMatch(res.data.error, /Zasebno/);
+    assert.equal(db.taskGroups.length, 1);
+    assert.equal(db.taskGroupMembers.length, 1);
+  }
+});
 
 function request(port, pathname, { method = "GET", headers = {}, body = "" } = {}) {
   return new Promise((resolve, reject) => {

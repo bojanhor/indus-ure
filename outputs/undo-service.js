@@ -1,4 +1,5 @@
 "use strict";
+const taskGroups = require("./task-groups");
 
 // undo-service: explicit dependencies; factory creation has no I/O or UI effects.
 function createUndoService({
@@ -424,6 +425,18 @@ async function handleUndoJournal(req, res, url) {
       if (user.role !== "boss" && String(current.actorId) !== String(user.id)) {
         sendJson(res, 403, { error: "Razveljaviš lahko samo svoje zadnje dejanje." });
         return true;
+      }
+      const groupPatch = current.patch?.arrays?.taskGroups;
+      if (groupPatch && user.role !== "boss") {
+        // Undoing group creation can also dissolve a group. Check before restoring anything.
+        const preview = { taskGroups: db.taskGroups };
+        restoreUndoArrayPatch(preview, "taskGroups", groupPatch);
+        const remaining = new Set(preview.taskGroups.map(group => group.id));
+        for (const [id, entry] of taskGroups.index(db)) {
+          if (remaining.has(id)) continue;
+          const warning = taskGroups.dissolveWarning(db, entry, user);
+          if (warning) { sendJson(res, 403, { error: warning }); return true; }
+        }
       }
       moduleValues.undoSystemLock = {
         actionId: current.id,

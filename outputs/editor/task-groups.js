@@ -288,6 +288,7 @@ function createTaskGroupUi() {
     editing = group || null;
     monthCreation = !group && isDateKey(monthDate);
     form.reset();
+    clearFormValidationError(form);
     const chooseOwner = !group && state.user?.role === "boss";
     $("taskGroupOwnerField").hidden = !chooseOwner;
     $("taskGroupOwner").disabled = !chooseOwner;
@@ -347,7 +348,24 @@ function createTaskGroupUi() {
   });
   $("closeTaskGroup").onclick = () => dialog.close();
   $("deleteTaskGroup").onclick = () => run(async () => {
-    if (await showAppConfirm("Razpustim skupino? Dogodki ostanejo med samostojnimi opravili.")) await change("DELETE");
+    const group = editing;
+    if (!group || saving || $("deleteTaskGroup").disabled) return;
+    if (state.offlineMode) throw Error("Za spremembo skupine potrebuješ povezavo.");
+    clearFormValidationError(form);
+    $("deleteTaskGroup").disabled = true;
+    try {
+      if (state.user?.role !== "boss") {
+        const check = await api("/api/task-groups/" + encodeURIComponent(group.id) + "?checkDissolve=1", { cache: "no-store" });
+        if (!dialog.open || editing !== group || saving) return;
+        if (check.revision !== group.revision) throw Error("Skupina se je medtem spremenila. Zapri in ponovno odpri skupino.");
+      }
+      const confirmed = await showAppConfirm("Razpustim skupino? Dogodki ostanejo med samostojnimi opravili.");
+      if (confirmed && dialog.open && editing === group) await change("DELETE");
+    } catch (error) {
+      if (dialog.open && editing === group) showFormValidationError(form, error.message);
+    } finally {
+      if (!saving) $("deleteTaskGroup").disabled = false;
+    }
   });
   form.onsubmit = event => {
     event.preventDefault();
