@@ -1135,7 +1135,11 @@ test.describe.serial("isolated worker time entry and boss payroll", () => {
       expect(scrollBox).toBeTruthy();
       expect(timelineBox).toBeTruthy();
       const targetX = timelineBox.x + timelineBox.width * 0.52;
-      const targetY = scrollBox.y + Math.min(scrollBox.height - 40, Math.max(44, 150));
+      // The scroll area starts with all-day rows. Drop inside the visible time grid.
+      const gridTop = Math.max(scrollBox.y, timelineBox.y);
+      const gridBottom = Math.min(scrollBox.y + scrollBox.height, timelineBox.y + timelineBox.height);
+      expect(gridBottom - gridTop).toBeGreaterThan(80);
+      const targetY = Math.min(gridTop + 150, gridBottom - 40);
       await page.mouse.move(sourceBox.x + sourceBox.width / 2, sourceBox.y + sourceBox.height / 2);
       await page.mouse.down();
       await expect(source).toHaveClass(/is-drag-ready/);
