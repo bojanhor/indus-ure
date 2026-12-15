@@ -22,7 +22,7 @@ function read(name) {
   return fs.existsSync(data+"/"+name)?JSON.parse(fs.readFileSync(data+"/"+name,"utf8")):{};
 }
 function run(file,args,input) {
-  const r=spawnSync(file,args,{cwd:"/",encoding:"utf8",input,timeout:3600000,maxBuffer:2**20});
+  const r=spawnSync(file,args,{cwd:"/",encoding:"utf8",input,timeout:4200000,maxBuffer:2**20});
   if (r.error || r.status!==0) {
     const err=Error("Failed: "+path.basename(file)+" ("+r.status+")");
     err.exit=r.status;
@@ -216,6 +216,7 @@ async function discover(state) {
     pr.base.sha=current.parents[0].sha;
     const found=await inspectBot(pr,state);
     if (found && !found.manual) state.pending=found;
+    else if (!found) throw Error("The new release was not a verified security proposal");
     return;
   }
   const open=await api("/pulls?state=open&base=main&per_page=100");
@@ -234,7 +235,7 @@ async function main([command,pr,head,baseSha]) {
     return;
   }
   if(command==="initial") return start(state,Number(pr),head,baseSha);
-  const due=command==="check" || state.revision!==live() || !state.checkedAt || Date.now()-Date.parse(state.checkedAt)>=4*3600000;
+  const due=command==="check" || state.revision!==live() || !state.checkedAt || Date.now()-Date.parse(state.checkedAt)>=4*3600000-15000;
   if (!due && !state.pending) return;
   let checking=due;
   try {
@@ -248,6 +249,7 @@ async function main([command,pr,head,baseSha]) {
     if (state.failure) return;
     if (state.pending) await poll(state);
     if (!state.pending && (state.counts.high||state.counts.critical)) mail(state,"alert");
+    if (state.sent && !state.failure) delete state.sent.failed;
     report(state,state.pending?"pending":Object.values(state.counts).some(Boolean)?"blocked":"ok");
   } catch(e) {
     if (state.pending?.staged===false) state.failure="deploy-failed";

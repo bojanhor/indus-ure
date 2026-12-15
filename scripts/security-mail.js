@@ -34,7 +34,8 @@ function formatNotice(event) {
   if (event.kind === "approve") {
     if (event.initial) {
       lines.push(
-        "Današnja prva posodobitev vključuje prehod na Archiver 8 za ZIP in Excel (XLSX), varnostne popravke za qs in unzipper ter posodobitev omrežne knjižnice Googlovega odjemalca.",
+        "Prva posodobitev vključuje prehod na Archiver 8 za ZIP in Excel (XLSX), varnostne popravke za minimatch, qs in unzipper ter posodobitev omrežne knjižnice Googlovega odjemalca.",
+        "Predlagana izdaja je prestala teste in pregled npm brez opozoril. Zgoraj so navedena opozorila trenutno objavljene izdaje.",
         "S potrditvijo dovoliš enkratno objavo te izdaje po uspešni varnostni kopiji tudi zunaj rednega termina."
       );
     } else {

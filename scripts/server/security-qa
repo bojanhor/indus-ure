@@ -3,7 +3,7 @@
 # Never source the application environment or execute code from the release here.
 set -euo pipefail
 umask 077
-export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
 [[ $EUID == 0 && $# == 1 && $1 =~ ^[0-9a-f]{40}$ ]] || exit 2
 release=$1
 base=/opt/indus-ure
@@ -30,6 +30,9 @@ work=$(mktemp -d /var/tmp/indus-ure-security-qa-XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
 jail="$work/root"
 install -d -m 0755 "$jail" "$jail"/{dev,proc,sys,run,home,root,tmp,var/tmp,etc,work,usr/{bin,lib,lib64,share}} "$jail$candidate" "$jail$previous"
+# umask 077 also applies to the implicit parent directories of the bind
+# mounts. The enclosing work directory stays 0700 on the host.
+find "$jail" -type d -exec chmod 0755 {} +
 ln -s usr/bin "$jail/bin"
 ln -s usr/lib "$jail/lib"
 ln -s usr/lib64 "$jail/lib64"
