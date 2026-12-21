@@ -2,6 +2,7 @@
 function createWorkerBilling({
   $,
   state,
+  validateCalculations,
   activeWorker,
   activeWorkerId,
   api,
@@ -150,6 +151,7 @@ function openPaymentDialog() {
     }
 
 async function savePaymentFromDialog() {
+      if (!validateCalculations($("paymentForm"))) return;
       const payroll = payrollForBilling(billingWorkerId(), billingRange());
       if (!payroll) return;
       const amount = Number(String($("paymentAmount").value || "").replace(",", "."));
@@ -1094,6 +1096,7 @@ function installWorkerDebtBindings1() {
     $("closeDebt").addEventListener("click", () => $("debtDialog").close());
     $("debtMonth").addEventListener("change", renderDebtDialog);
     $("saveDebt").addEventListener("click", async () => {
+      if (!validateCalculations($("debtForm"))) return;
       try {
         await saveDebtToServer({
           id: $("debtId").value || undefined,

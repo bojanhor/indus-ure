@@ -1137,7 +1137,7 @@ async function handleClientBillingFields(req, res, url) {
       }
       const id = decodeURIComponent(todoClientBillingFieldsMatch[1]);
       const body = await readBody(req);
-      const editableFields = ["title", "notes", "material", "reportWorkerTitle", "reportWorkerName", "clientBillableHours", "clientKm"];
+      const editableFields = ["title", "notes", "material", "reportWorkerTitle", "reportWorkerName", "clientBillableHours", "clientKm", "clientVehicle"];
       const requested = editableFields.filter((field) => Object.hasOwn(body, field));
       if (requested.length !== 1) {
         sendJson(res, 400, { error: "Izberi natanko eno polje za hitro urejanje." });
@@ -1192,6 +1192,16 @@ async function handleClientBillingFields(req, res, url) {
         }
         // Empty restores the worker default. Never change the worker profile.
         changes[field] = body[field].trim() || null;
+      } else if (field === "clientVehicle") {
+        if (previousTodo.status !== "execution" || previousTodo.warranty) {
+          sendJson(res, 409, { error: "Pri tem vpisu se prevoz stranki ne obračuna." });
+          return true;
+        }
+        if (body.clientVehicle !== todoVehicle(body.clientVehicle)) {
+          sendJson(res, 400, { error: "Izberi veljavno vozilo za stranko." });
+          return true;
+        }
+        changes.clientVehicle = body.clientVehicle;
       } else {
         if (String(previousTodo.status || "") !== "execution") {
           sendJson(res, 409, { error: "Ure in strošek prevoza sta na voljo samo pri izvedeni storitvi." });
@@ -1218,7 +1228,8 @@ async function handleClientBillingFields(req, res, url) {
         reportWorkerTitle: "naziv izvajalca",
         reportWorkerName: "vzdevek izvajalca",
         clientBillableHours: "ure za obračun",
-        clientKm: "strošek prevoza"
+        clientKm: "strošek prevoza",
+        clientVehicle: "vozilo za stranko"
       };
       const action = `spremenjeno v poročilu stranke: ${actionLabels[field]}`;
       const now = new Date().toISOString();

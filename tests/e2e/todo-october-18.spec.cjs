@@ -19,9 +19,13 @@ test('worker card atomically saves billing; preview matches confirmation and his
   await page.evaluate(() => openWorkersDialog());
   const card = page.locator('[data-worker-id="ibro"]');
   await card.locator('summary').click();
-  await card.locator('[data-worker-hourly-rate]').fill('25');
+  const rate = card.locator('[data-worker-hourly-rate]');
+  await rate.fill('20+5');
+  await rate.press('Enter');
+  await expect(rate).toHaveValue('25');
+  expect((await page.evaluate(async () => (await api('/api/workers/billing')).workers))).toEqual(original);
   await card.locator('[data-worker-commute-km]').fill('7');
-  await card.locator('[data-worker-km-rate]').fill('0.49');
+  await card.locator('[data-worker-km-rate]').fill('0,35+0,14');
   await card.locator('[data-worker-commute-rate]').fill('0.22');
   await card.locator('[data-worker-export-title]').fill('Monter QA');
   await page.locator('#saveAllWorkers').click();
@@ -60,6 +64,27 @@ test('worker card atomically saves billing; preview matches confirmation and his
   await expect(page.locator('#settingsWorkerOwnVehicleKmRate, #workerBillingRows')).toHaveCount(0);
   await page.locator('#saveAppSettings').click();
   await expect(page.locator('#appSettingsDialog')).toBeHidden();
+});
+
+test('Enter calculates the amount without submitting a payment, advance or debt', async ({ page }) => {
+  await login(page);
+  for (const name of ['payment', 'advance', 'debt']) {
+    const dialog = page.locator('#' + name + 'Dialog');
+    await dialog.evaluate(dialog => {
+      dialog.querySelector('form').addEventListener('submit', event => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        dialog.dataset.submitted = 'true';
+      }, true);
+      dialog.showModal();
+    });
+    const amount = dialog.locator('#' + name + 'Amount');
+    await amount.fill('=2,25*3 + 0.05');
+    await amount.press('Enter');
+    await expect(amount).toHaveValue('6.8');
+    await expect(dialog).not.toHaveAttribute('data-submitted', 'true');
+    await dialog.evaluate(dialog => dialog.close());
+  }
 });
 
 test('invalid billing is rejected atomically; worker cannot change personal rates', async ({ browser }) => {

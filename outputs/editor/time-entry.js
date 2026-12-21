@@ -46,7 +46,7 @@ function createTimeEntryEditor({ $, state, parseBillingNumber, clearFormValidati
     }
 
     function formatClientBillableHours(minutes) {
-      return Number((Math.max(0, Number(minutes) || 0) / 60).toFixed(2)).toLocaleString("sl-SI", { maximumFractionDigits: 2 });
+      return Number((Math.max(0, Number(minutes) || 0) / 60).toFixed(2)).toLocaleString("sl-SI", { maximumFractionDigits: 2, useGrouping: false });
     }
 
     function todoFormClientBillableHoursIsManual() {

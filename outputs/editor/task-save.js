@@ -2,6 +2,7 @@
 function createTaskSave({
   $,
   state,
+  validateCalculations,
   acquireTodoEditLockForDialog,
   activeWorkerId,
   announceQueuedLateTimeEntryReport,
@@ -248,6 +249,7 @@ async function keepTodoDialogOpenAfterSave(data, todo, wasCreating) {
     }
 
 async function saveTodoFromDialog({ closeAfterSave = true, handover = false } = {}) {
+      if (!validateCalculations($("todoForm"))) return false;
       if (state.todoHistoryPreviewActive) {
         showNotice("Gledaš prejšnjo različico. Z desno puščico se vrni na trenutno stanje, nato lahko urejaš.");
         return;

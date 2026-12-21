@@ -168,7 +168,7 @@ function createTaskDragActions() {
       button.dataset.todoPick = todo.id;
       button.type = "button";
       button.setAttribute("aria-label", `Izberi opravilo: ${todo.title || "Brez naslova"}`);
-      button.innerHTML = todoSearchResultContent(todo, schedule);
+      renderTodoSearchResult(button, todo, schedule);
       row.append(button);
       results.append(row);
     }

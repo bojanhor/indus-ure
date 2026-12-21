@@ -17,6 +17,7 @@ const browserModules = [
   ["payroll-travel", "payroll-travel.js"],
   ["editor/absences", "editor/absences.js"],
   ["editor/contact-links", "editor/contact-links.js"],
+  ["editor/calculation-fields", "editor/calculation-fields.js"],
   ["editor/app-config", "editor/app-config.js"],
   ["planning-calendar", "planning-calendar.js"],
   ["editor/planning-calendar", "editor/planning-calendar.js"],

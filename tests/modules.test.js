@@ -11,6 +11,39 @@ const { createAttachmentModel } = require("../outputs/attachment-model");
 const { createPayrollRules } = require("../outputs/payroll-rules");
 const { renderAppShell } = require("../outputs/app-shell");
 
+test("calculation fields: decimal arithmetic, Slovenian input and precedence", () => {
+  const context = vm.createContext({});
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../outputs/editor/calculation-fields.js"), "utf8"), context);
+  const calc = context.calculateDecimal;
+  assert.equal(calc("18+44"), 62);
+  assert.equal(calc("= ( 2,5 + .5 ) × 4 - 6 ÷ 2"), 9);
+  assert.equal(calc("2+3*4"), 14);
+  assert.equal(calc("12/2/3"), 2);
+  assert.equal(calc("3-4+1"), 0);
+  assert.equal(calc("-2 * (-3)"), 6);
+  assert.equal(calc("9 x 2,5"), 22.5);
+  assert.equal(calc("0,1 + 0.2"), 0.3);
+  assert.equal(calc("1.005 * 1"), 1.01);
+  assert.equal(calc("1/3*3"), 1);
+  assert.equal(calc("10/3", 1), 3.3);
+  assert.equal(calc("5/2", 2, 0.01, 2.5), 2.5);
+});
+
+test("calculation fields reject malformed, unsafe and out-of-range values before rounding", () => {
+  const context = vm.createContext({});
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../outputs/editor/calculation-fields.js"), "utf8"), context);
+  const calc = context.calculateDecimal;
+  for (const raw of ["", "  ", "18+", "1 2", "1.2.3", "(1+2", "2(3)", "1/0", "7/(1-1)",
+    "1e2", "2**3", "NaN", "1;globalThis.changed=true", "alert(1)", "0".repeat(129)]) {
+    assert.throws(() => calc(raw), undefined, raw);
+  }
+  assert.equal(context.changed, undefined);
+  assert.throws(() => calc("1-2"));
+  assert.throws(() => calc("3/2", 0));
+  assert.throws(() => calc("0.009", 2, 0.01, 10));
+  assert.throws(() => calc("5+5,001", 2, 0, 10));
+});
+
 test("contact links recognize phones, emails and URLs without linking dates, amounts, tax IDs or executable markup", () => {
   const context = vm.createContext({ URL });
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../outputs/editor/contact-links.js"), "utf8"), context);

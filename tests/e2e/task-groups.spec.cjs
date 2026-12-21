@@ -314,6 +314,8 @@ test('mobile group member picker shows searchable event rows and confirms the se
     });
   })).toBe(true);
   await expect(row.locator('.search-result-date')).toHaveText('4. 12. 2026');
+  await expect(row.locator('.day-todo-worker-name')).toHaveText('Bojan');
+  await expect(row.locator('.day-todo-worker .avatar')).toBeVisible();
   await expect(results).not.toContainText('Samo Bojan');
   await expect(results).not.toContainText('Ne sodi v skupino');
   await expect(save).toBeDisabled();
@@ -361,6 +363,15 @@ test('search retains the query and separates the group matches from standalone e
   await search.fill('Samo');
   await expect(panel.locator('.search-task-group-members')).toContainText('Samo Ibro');
   await expect(panel.locator('.search-task-group + .search-section-divider + .result')).toContainText('Samo Bojan');
+  for (const [label, worker] of [
+    ['Odpri skupino: Skupina Samo', 'Ibro'],
+    ['Odpri opravilo: Samo Ibro', 'Ibro'],
+    ['Odpri opravilo: Samo Bojan', 'Bojan']
+  ]) {
+    const row = panel.getByRole('button', { name: label, exact: true });
+    await expect(row.locator('.day-todo-worker-name')).toHaveText(worker);
+    await expect(row.locator('.day-todo-worker .avatar')).toBeVisible();
+  }
   await panel.getByRole('button', { name: 'Odpri opravilo: Samo Ibro' }).click();
   await expect(page.locator('#todoFormTask')).toHaveValue('Samo Ibro');
   await page.locator('#closeTodoDialog').click();

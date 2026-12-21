@@ -3223,25 +3223,6 @@
     .unbilled { background: var(--orange); }
     .day-head[role="button"] { cursor: pointer; border-radius: 6px; }
     .day-head[role="button"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-    .month-day-options { flex: 0 0 26px; width: 26px; height: 28px; padding: 0; border-radius: 6px; background: #e3f0ee; color: var(--accent-dark); font-size: 19px; line-height: 1; }
-    .month-day-options[aria-expanded="true"], .month-day-order-active .month-day-options { color: #fff; background: var(--accent-dark); }
-    @media (hover: hover) and (pointer: fine) {
-      .month-day-options { opacity: 0; }
-      .day:hover .month-day-options, .day:focus-within .month-day-options,
-      .month-day-options[aria-expanded="true"], .month-day-order-active .month-day-options { opacity: 1; }
-    }
-    @media (max-width: 760px) {
-      .day-head.has-month-day-options { grid-template-columns: minmax(0, 1fr) repeat(3, 24px); }
-      .day-head.has-month-day-options :is(.day-edit-hint, .quick-add, .month-day-options) { width: 24px; min-width: 24px; }
-    }
-    .month-day-menu { position: fixed; z-index: 450; display: grid; width: min(218px, calc(100vw - 12px)); padding: 5px; background: #fff; border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 5px 22px #143b3433; }
-    .month-day-menu button { min-height: 42px; padding: 8px; text-align: left; background: transparent; color: var(--ink); }
-    .month-day-menu button:is(:hover, :focus-visible) { background: #e3f0ee; }
-    .month-day-order-status { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 5px 12px; background: #e5f1ee; color: var(--accent-dark); font-size: 13px; }
-    .month-day-order-status button { min-height: 42px; }
-    .month-day-menu[hidden], .month-day-order-status[hidden] { display: none; }
-    .day.month-day-order-active { outline: 2px solid var(--accent-dark); outline-offset: -2px; }
-    .month-day-order-active [data-month-order-id] { cursor: grab; }
     .day-todo.month-order-before { box-shadow: inset 0 4px var(--accent-dark); }
     .day-todo.month-order-after { box-shadow: inset 0 -4px var(--accent-dark); }
 
@@ -3570,6 +3551,15 @@
 
     .search-result-open:hover strong,
     .search-result-open:focus-visible strong { color: var(--accent-dark); }
+    .search-result-task {
+      display: grid;
+      gap: 3px;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .search-result-open .day-todo-worker { font-size: 0.9em; }
+    .search-result-open .day-todo-worker-name { white-space: normal; overflow-wrap: anywhere; }
+    .search-result-open .day-todo-worker .avatar { width: 18px; height: 18px; font-size: 10px; }
     .search-result-status { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
     .search-result-status .day-todo-settlements { position: static; color: var(--ink); }
     #todoGroupDropResults.search-panel:not([hidden]) {
@@ -3586,7 +3576,7 @@
       width: 100%;
       min-height: 44px;
       grid-template-columns: minmax(0, 1fr) auto;
-      grid-template-areas: "date status" "client status" "title status";
+      grid-template-areas: "date status" "client status" "task status";
       gap: 3px 10px;
       padding: 7px 8px;
       border-radius: 6px;
@@ -3594,7 +3584,7 @@
     }
     #todoGroupDropResults .search-result-date { grid-area: date; }
     #todoGroupDropResults .search-result-client { grid-area: client; color: var(--muted); }
-    #todoGroupDropResults .search-result-title { grid-area: title; }
+    #todoGroupDropResults .search-result-task { grid-area: task; }
     #todoGroupDropResults .search-result-status { grid-area: status; }
     #todoGroupDropResults .search-result-open:hover { background: var(--soft); }
     #todoGroupDropResults .search-result-open[aria-pressed="true"] { background: #e2eff1; box-shadow: inset 0 0 0 2px var(--accent); }
@@ -3826,6 +3816,7 @@
     }
 
     .form-validation-error[hidden] { display: none; }
+    input[data-calc][aria-invalid="true"],
     .modal-body input.is-invalid,
     .modal-body select.is-invalid,
     .modal-body textarea.is-invalid {
@@ -5223,20 +5214,22 @@
     .client-billing-inline-title:focus { border-color: #197e68; outline: 2px solid #a8d9ca; outline-offset: 1px; background: #fff; }
     .client-billing-inline-fields {
       display: grid;
-      grid-template-columns: repeat(2, minmax(88px, 140px)) minmax(132px, max-content);
+      grid-template-columns: repeat(4, minmax(0, 140px));
       gap: 7px 10px;
       align-items: end;
       margin: 8px 0;
     }
     .client-billing-inline-fields label {
       display: grid;
+      min-width: 0;
       gap: 3px;
       color: #365b54;
       font-size: 11px;
       font-weight: 850;
     }
-    .client-billing-inline-fields input {
+    .client-billing-inline-fields :is(input, select) {
       box-sizing: border-box;
+      min-width: 0;
       width: 100%;
       min-height: 32px;
       padding: 4px 7px;
@@ -5247,7 +5240,7 @@
       font: inherit;
       font-weight: 750;
     }
-    .client-billing-inline-fields input:focus { border-color: #197e68; outline: 2px solid #a8d9ca; outline-offset: 1px; background: #fff; }
+    .client-billing-inline-fields :is(input, select):focus { border-color: #197e68; outline: 2px solid #a8d9ca; outline-offset: 1px; background: #fff; }
     .client-billing-inline-fields input[readonly] { background: #e5eeeb; color: #365b54; cursor: default; }
     .client-billing-charges.has-hours-difference { background: #fff5df; box-shadow: inset 3px 0 #b26b00; }
     .has-hours-difference .client-billing-hours-field { color: #714400; }
@@ -5270,7 +5263,7 @@
     .client-billing-inline-description:hover { border-color: #bfd7d1; background: #fff; }
     .client-billing-inline-description:focus { border-color: #197e68; outline: 2px solid #a8d9ca; outline-offset: 1px; background: #fff; }
     .client-billing-inline-title:disabled,
-    .client-billing-inline-fields input:disabled,
+    .client-billing-inline-fields :is(input, select):disabled,
     .client-billing-inline-description:disabled { cursor: wait; opacity: .68; }
 
     .client-billing-section {
@@ -5890,7 +5883,6 @@
       .client-billing-when strong { grid-row: 1 / span 2; }
       .client-billing-main { grid-column: 1 / -1; }
       .client-billing-inline-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .client-billing-travel-field { grid-column: 1 / -1; }
       .client-billing-open { width: 100%; }
       .client-billing-attachments { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .deleted-todo-card { grid-template-columns: minmax(0, 1fr); }
@@ -6390,10 +6382,6 @@
           <div class="calendar-worker-filter hidden" id="calendarWorkerFilterField">Izvajalci
             <details id="calendarWorkerFilter" class="calendar-worker-picker"><summary aria-label="Izvajalci v koledarju">Vsi izvajalci</summary><div class="calendar-worker-choices"></div></details>
           </div>
-          <div class="month-day-order-status" id="monthDayOrderStatus" hidden>
-            <span role="status">Razvrščanje: <strong id="monthDayOrderDate"></strong> · Premikaj samo opravila brez ure. S tipkovnico uporabi ↑ ali ↓.</span>
-            <button type="button" id="monthDayFinishOrder">Končaj</button>
-          </div>
         </div>
         <div class="month-grid-viewport" id="monthGridViewport"><div id="monthGrid">
         <div class="weekdays" id="monthWeekdays">
@@ -6413,11 +6401,6 @@
   </div>
 
   <div class="offline-sync-notice hidden" id="offlineSyncNotice" role="status"></div>
-
-  <div class="month-day-menu" id="monthDayMenu" role="group" aria-label="Možnosti dneva" hidden>
-    <button type="button" id="monthDayStartOrder">Razvrsti opravila</button>
-    <button type="button" id="monthDayOpenTimeline">Odpri dnevni pregled</button>
-  </div>
 
   <dialog id="reportExportSettingsDialog">
     <form method="dialog">
@@ -6644,7 +6627,7 @@
           <div class="modal-grid todo-form-client-billing-grid">
             <div class="todo-form-client-billable-hours" id="todoFormClientBillableHoursField">
               <label>Ure za obra&#269;un stranki
-              <input id="todoFormClientBillableHours" type="number" min="0" max="10000" step="0.25" inputmode="decimal">
+              <input id="todoFormClientBillableHours" type="text" data-calc="2" autocomplete="off" spellcheck="false" title="Število ali izračun, npr. 18+44" min="0" max="10000" step="0.25">
               <small class="todo-meta" id="todoFormClientBillableHoursNote">Samodejno sledi uram delavca.</small>
               </label>
               <div class="todo-form-client-billable-reset" id="todoFormClientBillableHoursResetField">
@@ -6652,7 +6635,7 @@
               </div>
             </div>
             <label>Kilometrina, ki se zara&#269;una stranki (obe smeri vo&#382;nje)
-              <input id="todoFormClientKm" type="number" min="0" max="1000000" step="0.1">
+              <input id="todoFormClientKm" type="text" data-calc="1" autocomplete="off" spellcheck="false" title="Število ali izračun, npr. 18+44" min="0" max="1000000" step="0.1">
             </label>
             <label>Vozilo za stranko
               <select id="todoFormClientVehicle">
@@ -6665,10 +6648,10 @@
         <div class="todo-form-billing" id="todoFormBilling">
           <div class="modal-grid">
             <label id="todoFormHourlyRateField">Urna postavka za delavca (EUR/h)
-              <input id="todoFormHourlyRate" type="number" min="0" max="10000" step="0.01">
+              <input id="todoFormHourlyRate" type="text" data-calc="2" autocomplete="off" spellcheck="false" title="Število ali izračun, npr. 18+44" min="0" max="10000" step="0.01">
             </label>
             <label>Kilometrina za delavca (km)
-              <input id="todoFormBillingKm" type="number" min="0" max="1000000" step="0.1">
+              <input id="todoFormBillingKm" type="text" data-calc="1" autocomplete="off" spellcheck="false" title="Število ali izračun, npr. 18+44" min="0" max="1000000" step="0.1">
               <small class="todo-meta">Vpiši samo, če si bil s svojim lastnim vozilom.</small>
             </label>
           </div>
@@ -6688,7 +6671,7 @@
           <legend>Obračun stranki</legend>
           <label class="todo-form-option"><input id="todoFormDirectClientSettled" type="checkbox"><span>Poračunano s stranko</span></label>
           <div class="todo-direct-client-settlement-details hidden" id="todoFormDirectClientSettlementDetails">
-            <label>Prejeti znesek (EUR)<input id="todoFormDirectClientAmount" type="number" min="0" max="1000000" step="0.01" inputmode="decimal"></label>
+            <label>Prejeti znesek (EUR)<input id="todoFormDirectClientAmount" type="text" data-calc="2" autocomplete="off" spellcheck="false" title="Število ali izračun, npr. 18+44" min="0" max="1000000" step="0.01"></label>
             <label class="todo-form-option"><input id="todoFormDirectClientCreditWorker" type="checkbox"><span>Plačilo v dobro delavca</span><small>Doda se med prejeta sredstva njegovega obračuna; ne spreminja plačila ur za ta dogodek.</small></label>
           </div>
           <p class="todo-meta hidden" id="todoFormDirectClientSettlementState"></p>
@@ -6854,7 +6837,7 @@
       <div class="modal-head"><h3>Delno izplačilo</h3><button class="icon-btn" id="closePaymentDialog" type="button" title="Zapri">&times;</button></div>
       <div class="modal-body">
         <p class="todo-meta" id="paymentRemaining"></p>
-        <label>Znesek (EUR)<input id="paymentAmount" type="number" min="0.01" step="0.01" inputmode="decimal"></label>
+        <label>Znesek (EUR)<input id="paymentAmount" type="text" data-calc="2" autocomplete="off" spellcheck="false" title="Število ali izračun, npr. 18+44" min="0.01" step="0.01"></label>
         <label>Opomba (neobvezno)<textarea id="paymentNote" rows="3" placeholder="Npr. gotovina, nakazilo, akontacija"></textarea></label>
         <div class="actions"><button class="secondary" id="cancelPaymentDialog" type="button">Prekliči</button><button class="primary" type="submit">Zabeleži izplačilo</button></div>
       </div>
@@ -6864,7 +6847,7 @@
     <form method="dialog" id="advanceForm">
       <div class="modal-head"><h3 id="advanceDialogTitle">Založil denar</h3><button class="icon-btn" id="closeAdvanceDialog" type="button" title="Zapri">&times;</button></div>
       <div class="modal-body">
-        <div class="modal-grid"><label>Datum <input id="advanceDate" type="date"></label><label>Znesek (EUR) <input id="advanceAmount" type="number" min="0.01" step="0.01" inputmode="decimal"></label></div>
+        <div class="modal-grid"><label>Datum <input id="advanceDate" type="date"></label><label>Znesek (EUR) <input id="advanceAmount" type="text" data-calc="2" autocomplete="off" spellcheck="false" title="Število ali izračun, npr. 18+44" min="0.01" step="0.01"></label></div>
         <label>Delavec <select id="advanceWorker"></select></label>
         <label>Komentar <textarea id="advanceReason" rows="3" placeholder="Kaj je bilo založeno in zakaj"></textarea></label>
         <label id="advanceProjectField">Poveži s projektom (testno)<input id="advanceProjectSearch" type="search" placeholder="Išči odprto opravilo"><select id="advanceProject"><option value="">Brez povezave</option></select></label>
@@ -7058,7 +7041,7 @@
     <form method="dialog">
       <div class="modal-head"><h3>Malica, arhiv in tehnične nastavitve</h3><button class="icon-btn" id="closeAppSettings" type="button" title="Zapri">&times;</button></div>
       <div class="modal-body app-settings-sections">
-        <section class="app-settings-section"><h4>Malica</h4><label>Plačani čas malice za delavca (minute)<input id="settingsMealPaidMinutes" type="number" min="0" max="240" step="1"></label><p class="todo-meta">Malica se stranki ne obračuna. Delavcu se plača največ izbrano število minut.</p></section>
+        <section class="app-settings-section"><h4>Malica</h4><label>Plačani čas malice za delavca (minute)<input id="settingsMealPaidMinutes" type="text" data-calc="0" autocomplete="off" spellcheck="false" title="Število ali izračun, npr. 18+44" min="0" max="240" step="1"></label><p class="todo-meta">Malica se stranki ne obračuna. Delavcu se plača največ izbrano število minut.</p></section>
         <section class="app-settings-section"><h4>Čiščenje arhiva</h4><label>Čas hrambe arhiviranega dogodka (meseci)<input id="settingsArchiveRetentionMonths" type="number" min="1" max="120" step="1"></label><p class="todo-meta">Po tem obdobju se izbriše samo dogodek, ki je že arhiviran po potrjenem obračunu delavca in stranke: lokalne priloge, aplikacijsko ustvarjene Drive priloge ter neuporabljena začasna stranka. Obračunski zapisi ostanejo.</p></section>
         <section class="app-settings-section"><h4>Tehnične nastavitve</h4><p>Omejitve prilog, časovne nastavitve, zgodovina in nadzor strežnika.</p><button type="button" class="secondary" id="openTechnicalConfig">Odpri tehnične nastavitve</button></section>
         <div class="actions"><button class="secondary" id="cancelAppSettings" type="button">Prekliči</button><button class="primary" id="saveAppSettings" type="button">Shrani nastavitve</button></div>
@@ -7263,7 +7246,7 @@
             </select>
           </label>
           <label>Znesek EUR
-            <input id="debtAmount" type="number" min="0" step="0.01" placeholder="0">
+            <input id="debtAmount" type="text" data-calc="2" autocomplete="off" spellcheck="false" title="Število ali izračun, npr. 18+44" min="0" step="0.01" placeholder="0">
           </label>
         </div>
         <label>Zakaj je nastal dolg
@@ -7619,6 +7602,9 @@ const state = {
     };
 
 const $ = (id) => document.getElementById(id);
+/* @indus-module:editor/calculation-fields */
+const calculationFields = createCalculationFields({ showNotice, showFormValidationError });
+calculationFields.install();
 /* @indus-module:editor/contact-links */
 const contactLinks = createContactLinks({ escapeHtml, showNotice: (...args) => showNotice(...args) });
 contactLinks.install();
@@ -7735,6 +7721,7 @@ const {
 } = createCreationDrafts({
     $,
     state,
+    readCalculation: calculationFields.read,
     offlineStoreRequest: (...args) => offlineStoreRequest(...args),
     openTodoDialog: (...args) => openTodoDialog(...args),
     selectedTodoFormAssignees: (...args) => selectedTodoFormAssignees(...args),
@@ -7940,6 +7927,7 @@ const {
 } = createTaskSave({
     $,
     state,
+    validateCalculations: calculationFields.validate,
     acquireTodoEditLockForDialog: (...args) => acquireTodoEditLockForDialog(...args),
     activeWorkerId: (...args) => activeWorkerId(...args),
     announceQueuedLateTimeEntryReport: (...args) => announceQueuedLateTimeEntryReport(...args),
@@ -8078,6 +8066,7 @@ const {
 } = createWorkerBilling({
     $,
     state,
+    validateCalculations: calculationFields.validate,
     activeWorker: (...args) => activeWorker(...args),
     activeWorkerId: (...args) => activeWorkerId(...args),
     api: (...args) => api(...args),
@@ -10705,6 +10694,7 @@ function openAdvanceDialog(mode = "advance", entry = null) {
     }
 
 async function saveAdvanceFromDialog() {
+      if (!calculationFields.validate($("advanceForm"))) return;
       const purchase = state.financialEntryMode === "purchase";
       const amount = Number(String($("advanceAmount").value || "").replace(",", "."));
       const date = $("advanceDate").value;
@@ -11225,7 +11215,8 @@ function tickMonthTodoPointerDragAutoScroll(timestamp) {
       if (!drag?.active) return;
       const elapsed = Math.min(50, Math.max(0, timestamp - (drag.autoScrollAt || timestamp)));
       drag.autoScrollAt = timestamp;
-      const dx = drag.action || drag.actionsOnly || drag.ordering ? 0 : monthTodoAutoScrollSpeed(drag.clientX, window.innerWidth) * elapsed;
+      const dx = drag.action || drag.actionsOnly || drag.overOrderLane
+        ? 0 : monthTodoAutoScrollSpeed(drag.clientX, window.innerWidth) * elapsed;
       const dy = drag.action || drag.actionsOnly ? 0 : monthTodoAutoScrollSpeed(drag.clientY, window.innerHeight, true) * elapsed;
       if (dx && drag.scrollHost) drag.scrollHost.scrollLeft += dx;
       if (dy) window.scrollBy(0, dy);
@@ -11255,12 +11246,9 @@ function updateMonthTodoPointerDragTarget(drag, clientX, clientY) {
         drag.ghostElement.style.left = `${clientX - drag.grabOffsetX}px`;
         drag.ghostElement.style.top = `${clientY - drag.grabOffsetY}px`;
       }
-      if (drag.ordering) {
-        monthDayOrder.target(drag, document.elementFromPoint(clientX, clientY), clientY);
-        return;
-      }
       drag.action = taskDragActions.hit(drag, clientX, clientY);
       const hit = drag.action || drag.actionsOnly ? null : document.elementFromPoint(clientX, clientY);
+      monthDayOrder.target(drag, hit, clientY);
       const group = hit?.closest(".month-group");
       const pendingGroup = group && group.dataset.monthGroupId !== drag.fromGroupId && taskDragActions.canGroup(drag.todo) ? group : null;
       setMonthGroupDragHover(drag, pendingGroup);
@@ -11282,7 +11270,7 @@ function updateMonthTodoPointerDragTarget(drag, clientX, clientY) {
 
 function activateMonthTodoPointerDrag() {
       const drag = monthTodoPointerDrag;
-      if (!drag || drag.active || drag.panOnly) return;
+      if (!drag || drag.active) return;
       drag.holdTimer = 0;
       drag.active = true;
       drag.item.classList.remove("month-drag-armed");
@@ -11295,7 +11283,7 @@ function activateMonthTodoPointerDrag() {
       if (drag.searchScrollHost) drag.grabOffsetX = Math.min(drag.grabOffsetX, 140);
       drag.ghostElement = ghost;
       document.body.append(ghost);
-      if (!drag.ordering) taskDragActions.show(drag, drag.todo);
+      taskDragActions.show(drag, drag.todo);
       try {
         drag.item.setPointerCapture?.(drag.pointerId);
       } catch {
@@ -11311,13 +11299,11 @@ function beginMonthTodoPointerDrag(event, item, todo, originDate = todo.date) {
       if (todo._absence) return;
       if (!event.isPrimary || (event.pointerType === "mouse" && event.button !== 0)) return;
       clearMonthTodoPointerDrag();
-      monthDayOrder.hideMenu();
       const rect = item.getBoundingClientRect();
       const searchScrollHost = item.closest("#searchPanel");
       const actionsOnly = Boolean(searchScrollHost && state.view !== "calendar");
       const scrollHost = item.closest(".calendar-shell") || (searchScrollHost ? document.querySelector(".calendar-shell") : null);
-      const orderDay = monthDayOrder.activeDay();
-      const ordering = Boolean(orderDay && orderDay === originDate && item.dataset.monthOrderId && !searchScrollHost);
+      const canOrderWithinDay = Boolean(item.dataset.monthOrderId && !searchScrollHost);
       const drag = {
         pointerId: event.pointerId,
         pointerType: event.pointerType,
@@ -11343,8 +11329,7 @@ function beginMonthTodoPointerDrag(event, item, todo, originDate = todo.date) {
         scrollHost,
         searchScrollHost,
         actionsOnly,
-        ordering,
-        panOnly: Boolean(orderDay && !ordering),
+        canOrderWithinDay,
         searchScrollTop: searchScrollHost?.scrollTop || 0,
         scrollLeft: scrollHost?.scrollLeft || 0,
         windowScrollX: window.scrollX,
@@ -11357,7 +11342,7 @@ function beginMonthTodoPointerDrag(event, item, todo, originDate = todo.date) {
       item.classList.add("month-drag-armed");
       // Kratek klik mora odpreti opravilo. Vlečenje se začne šele po kratkem
       // pridržanju oziroma pri miški, ko kazalec zares zapusti kartico.
-      if (!drag.panOnly) drag.holdTimer = window.setTimeout(activateMonthTodoPointerDrag, MONTH_TODO_DRAG_HOLD_MS);
+      drag.holdTimer = window.setTimeout(activateMonthTodoPointerDrag, MONTH_TODO_DRAG_HOLD_MS);
     }
 
 function updateMonthTodoPointerDrag(event) {
@@ -11366,9 +11351,7 @@ function updateMonthTodoPointerDrag(event) {
       drag.clientX = event.clientX;
       drag.clientY = event.clientY;
       const distance = Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY);
-      if (drag.panning || (drag.panOnly && distance > MONTH_TODO_DRAG_CANCEL_DISTANCE)) {
-        drag.panning = true;
-        drag.item.classList.remove("month-drag-armed");
+      if (drag.panning) {
         event.preventDefault();
         panMonthTodoPointerGesture(drag, event);
         return;
@@ -11409,8 +11392,8 @@ function finishMonthTodoPointerDrag(event) {
       clearMonthTodoPointerDrag();
       if (!wasActive) return;
       lastMonthTodoDragAt = Date.now();
-      if (drag.ordering) {
-        if (orderTargetId) void monthDayOrder.commit(todo.id, orderTargetId, orderPlacement, originDate);
+      if (orderTargetId) {
+        void monthDayOrder.commit(todo.id, orderTargetId, orderPlacement, originDate);
         return;
       }
       if (drag.action || drag.targetGroupId) {
@@ -11516,7 +11499,6 @@ function createMonthTodoCard(todo) {
     }
 
 function renderMonth() {
-      monthDayOrder.beforeRender();
       renderCalendarWorkerFilter();
       const calendar = $('calendar');
       if (monthTodoPointerDrag?.item.closest("#calendar")) clearMonthTodoPointerDrag();
@@ -11569,8 +11551,6 @@ function renderMonth() {
         day.className = 'day';
         day.dataset.date = key;
         const dayTodos = todos.filter(todo => todoOccursOnDate(todo, key) && !multiDayLayout.todoIds.has(todo.id) && !monthlyHiddenTodoStatusIds.has(todo.status)).sort(calendarDayTodoSort);
-        const canReorderDay = dayTodos.filter(todo => monthDayOrder.eligible(todo, key)).length >= 2;
-        if (canReorderDay && monthDayOrder.activeDay() === key) day.classList.add("month-day-order-active");
         if (holiday) day.classList.add('is-work-free-holiday');
         if (dayDate.getMonth() !== month) day.classList.add('other');
         if (key === today) day.classList.add('today');
@@ -11613,7 +11593,6 @@ function renderMonth() {
           date: key, _adminCreate: isAdminView(), _monthGroupDate: key
         }).catch(error => showNotice(error.message)));
         head.appendChild(add);
-        monthDayOrder.appendMenu(head, key, canReorderDay);
         day.appendChild(head);
         const singleUntimed = document.createElement('div');
         singleUntimed.className = 'day-single-untimed';
@@ -11647,7 +11626,6 @@ function renderMonth() {
           weekCells = [];
         }
       }
-      monthDayOrder.afterRender();
       queueMonthAlignment();
     }
     /* @indus-module:time-entry-editor */
@@ -14345,12 +14323,20 @@ function matchingTodoSearchRows(todos, needle) {
         .sort((a, b) => String(b.schedule.date || "").localeCompare(String(a.schedule.date || "")) || todoSort(a.schedule, b.schedule));
     }
 
-function todoSearchResultContent(todo, schedule) {
-      return `
+function addSearchResultWorkers(button, container, todo) {
+      const workers = calendarTodoWorkers(todo);
+      if (!workers.childElementCount) return;
+      container.prepend(workers);
+      button.setAttribute("aria-description", `Izvajalci: ${todoAssigneeNames(todo)}`);
+    }
+
+function renderTodoSearchResult(button, todo, schedule) {
+      button.innerHTML = `
         <strong class="search-result-date">${schedule.date ? formatDate(schedule.date) : "Brez datuma"}</strong>
         <span class="search-result-client">${escapeHtml(todo.client || "Brez stranke")}</span>
-        <span class="search-result-title">${escapeHtml(todo.title || "Brez naslova")}${todo.notes ? `<br><small>${escapeHtml(todo.notes)}</small>` : ""}</span>
+        <span class="search-result-task"><span class="search-result-title">${escapeHtml(todo.title || "Brez naslova")}${todo.notes ? `<br><small>${escapeHtml(todo.notes)}</small>` : ""}</span></span>
         <span class="search-result-status"><span class="todo-chip todo-status-color ${todoStatusClass(todo.status)}">${todoStatus(todo.status).label}</span>${dayTodoSettlementIndicators(todo)}</span>`;
+      addSearchResultWorkers(button, button.querySelector(".search-result-task"), todo);
     }
 
 function renderSearchContent() {
@@ -14411,7 +14397,8 @@ function renderSearchContent() {
       const renderedGroups = new Map();
       function groupResult(group) {
         if (renderedGroups.has(group.id)) return renderedGroups.get(group.id);
-        const urgency = taskUrgencyLabel(taskGroupUi.card(group));
+        const card = taskGroupUi.card(group);
+        const urgency = taskUrgencyLabel(card);
         const section = document.createElement("section");
         section.className = "search-task-group";
         section.dataset.searchGroupId = group.id;
@@ -14423,7 +14410,9 @@ function renderSearchContent() {
             </button>
             <button class="search-result-locate icon-btn" type="button" title="Pokaži v seznamu" aria-label="Pokaži skupino v seznamu: ${escapeHtml(group.title)}">${taskActionIcons.locate}</button>
           </div>`;
-        section.querySelector(".search-result-open").onclick = () => {
+        const openGroup = section.querySelector(".search-result-open");
+        addSearchResultWorkers(openGroup, openGroup, card);
+        openGroup.onclick = () => {
           taskGroupUi.open(group.id);
         };
         section.querySelector(".search-result-locate").onclick = () => {
@@ -14441,14 +14430,13 @@ function renderSearchContent() {
         const item = document.createElement("div");
         item.className = "result";
         item.innerHTML = `
-          <button class="search-result-open" type="button" aria-label="Odpri opravilo: ${escapeHtml(todo.title || "Brez naslova")}">
-            ${todoSearchResultContent(todo, schedule)}
-          </button>
+          <button class="search-result-open" type="button" aria-label="Odpri opravilo: ${escapeHtml(todo.title || "Brez naslova")}"></button>
           <button class="search-result-locate icon-btn" type="button" title="Pokaži v seznamu" aria-label="Pokaži v seznamu: ${escapeHtml(todo.title || "Brez naslova")}">
             ${taskActionIcons.locate}
           </button>
         `;
         const openButton = item.querySelector(".search-result-open");
+        renderTodoSearchResult(openButton, todo, schedule);
         if (state.view === "calendar" && !todo.imported && !todo.archivedAt && !todo.trashedAt) {
           openButton.classList.add("search-result-calendar-drag");
           openButton.title = "Klikni za urejanje; pridrži in povleci na dan v koledarju. Ura ostane nespremenjena.";
@@ -15063,10 +15051,10 @@ function renderWorkerManagement() {
           </div>
           <fieldset class="worker-billing-settings" ${disabled}><legend>Obračun delavca</legend>
             <div class="worker-billing-settings-grid">
-              <label>Privzeta urna postavka (EUR/h)<input data-worker-hourly-rate type="number" min="0" max="10000" step="0.01" value="${Number(billing.hourlyRate ?? 0)}" required></label>
-              <label>Prevoz do podjetja — ena smer (km)<input data-worker-commute-km type="number" min="0" max="1000000" step="0.1" value="${Number(billing.commuteKmOneWay ?? 0)}" required></label>
-              <label>Prevoz do podjetja (EUR/km)<input data-worker-commute-rate type="number" min="0" max="1000" step="0.01" value="${Number(billing.commuteKmRate ?? billing.workerOwnVehicleKmRate ?? 0)}" required></label>
-              <label>Prevoz na delo — do strank (EUR/km)<input data-worker-km-rate type="number" min="0" max="1000" step="0.01" value="${Number(billing.workerOwnVehicleKmRate ?? 0)}" required></label>
+              <label>Privzeta urna postavka (EUR/h)<input data-worker-hourly-rate type="text" data-calc="2" autocomplete="off" spellcheck="false" title="Število ali izračun, npr. 18+44" min="0" max="10000" step="0.01" value="${Number(billing.hourlyRate ?? 0)}" required></label>
+              <label>Prevoz do podjetja — ena smer (km)<input data-worker-commute-km type="text" data-calc="1" autocomplete="off" spellcheck="false" title="Število ali izračun, npr. 18+44" min="0" max="1000000" step="0.1" value="${Number(billing.commuteKmOneWay ?? 0)}" required></label>
+              <label>Prevoz do podjetja (EUR/km)<input data-worker-commute-rate type="text" data-calc="2" autocomplete="off" spellcheck="false" title="Število ali izračun, npr. 18+44" min="0" max="1000" step="0.01" value="${Number(billing.commuteKmRate ?? billing.workerOwnVehicleKmRate ?? 0)}" required></label>
+              <label>Prevoz na delo — do strank (EUR/km)<input data-worker-km-rate type="text" data-calc="2" autocomplete="off" spellcheck="false" title="Število ali izračun, npr. 18+44" min="0" max="1000" step="0.01" value="${Number(billing.workerOwnVehicleKmRate ?? 0)}" required></label>
               <label>Naziv v izvozu<input data-worker-export-title type="text" maxlength="120" value="${escapeHtml(billing.exportTitle || "")}" placeholder="Npr. monter"></label>
             </div>
             <p class="todo-meta">Prevoz do podjetja: pot dom–podjetje × 2, največ enkrat na dan z označenim prihodom. Prevoz na delo: vpisani službeni kilometri do strank z lastnim vozilom. Postavki veljata za tega delavca; stroški za stranko so ločeni. Potrjeni obračuni se ne spreminjajo.</p>
@@ -15180,6 +15168,7 @@ async function saveAllManagedWorkers() {
       if (savingWorkers) return;
       const cards = dirtyWorkerCards();
       if (!cards.length) { showNotice("Ni sprememb za shranjevanje."); return; }
+      if (!cards.every(calculationFields.validate)) return;
       if ([...$("workerManagementList").querySelectorAll('input[type=password]')].some(el => el.value)) {
         throw new Error("LAN-geslo nastavi posebej. Pred skupnim shranjevanjem izprazni polji za novo geslo.");
       }
@@ -15383,6 +15372,7 @@ function openAppSettings() {
       $("appSettingsDialog").showModal();
     }
 async function saveAppSettings() {
+      if (!calculationFields.validate($("appSettingsDialog"))) return;
       const mealPaid = parseBillingNumber($("settingsMealPaidMinutes").value, 240);
       const archiveRetentionMonths = parseBillingNumber($("settingsArchiveRetentionMonths").value, 120);
       if (mealPaid === null || !Number.isInteger(mealPaid) || archiveRetentionMonths === null || !Number.isInteger(archiveRetentionMonths) || archiveRetentionMonths < 1 || archiveRetentionMonths > 120) {

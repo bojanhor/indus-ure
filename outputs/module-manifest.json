@@ -937,6 +937,7 @@
       "openRecoveredTodoCreationDraftAtStartup"
     ],
     "callbacks": [
+      "readCalculation",
       "offlineStoreRequest",
       "openTodoDialog",
       "selectedTodoFormAssignees",
@@ -1316,6 +1317,7 @@
       "installCompletionBindings1"
     ],
     "callbacks": [
+      "validateCalculations",
       "confirmProjectHoursBeforeSave",
       "acquireTodoEditLockForDialog",
       "activeWorkerId",
@@ -1553,6 +1555,7 @@
       "installWorkerBillingBindings1"
     ],
     "callbacks": [
+      "validateCalculations",
       "activeWorker",
       "activeWorkerId",
       "api",

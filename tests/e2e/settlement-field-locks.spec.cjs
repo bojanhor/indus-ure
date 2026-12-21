@@ -41,8 +41,8 @@ test('client settled: form edits worker only, Undo restores, confirmed snapshot 
   await expect(page.locator('#todoFormBillingKm')).toBeEnabled();
   for (const field of ['todoFormStart','todoFormClientKm','todoFormTask','todoFormMaterial'])
     await expect(page.locator('#'+field)).toBeDisabled();
-  await page.locator('#todoFormBillingKm').fill('0');
-  await page.locator('#todoFormHourlyRate').fill('17.5');
+  await page.locator('#todoFormBillingKm').fill('20-20');
+  await page.locator('#todoFormHourlyRate').fill('15+2,5');
   await page.locator('#saveTodoWithoutClosing').click();
   await expect.poll(async () => (await read(page,id)).todo.billingKm).toBe(0);
   await expect(page.locator('#todoFormBillingKm')).toBeEnabled();
@@ -66,8 +66,15 @@ test('worker settled: form edits client only, shared write routes reject and pay
   await expect(page.locator('#todoFormClientKm')).toBeEnabled();
   for(const field of ['todoFormBillingKm','todoFormHourlyRate','todoFormWorkFromHome','todoFormStart','todoFormTask'])
     await expect(page.locator('#'+field)).toBeDisabled();
-  await page.locator('#todoFormClientKm').fill('36');
-  await page.locator('#todoFormClientBillableHours').fill('2');
+  await page.locator('#todoFormClientKm').fill('18*2');
+  const hours = page.locator('#todoFormClientBillableHours');
+  await hours.fill('2/0');
+  await hours.press('Enter');
+  await expect(hours).toHaveAttribute('aria-invalid', 'true');
+  await page.locator('#saveTodoDialog').click();
+  await expect(page.locator('#todoForm .form-validation-error')).toContainText('Deljenje z nič');
+  expect((await read(page,id)).todo.clientKm).toBe(28);
+  await hours.fill('(1,5+2,5)/2');
   await page.locator('#saveTodoDialog').click(); await expect(page.locator('#todoDialog')).toBeHidden();
   const after=await read(page,id);
   expect(after.payrolls).toEqual(before.payrolls); expect(after.bills).toEqual(before.bills);

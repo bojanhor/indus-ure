@@ -53,7 +53,7 @@ async function saveClientBillingInlineField(input) {
       const field = String(input?.dataset?.clientBillingInlineField || "");
       const todoId = String(input?.dataset?.todoId || "");
       const todo = state.todos.find((item) => item.id === todoId);
-      if (!todo || !["title", "notes", "material", "reportWorkerTitle", "reportWorkerName", "clientBillableHours", "clientKm"].includes(field)) return;
+      if (!todo || !["title", "notes", "material", "reportWorkerTitle", "reportWorkerName", "clientBillableHours", "clientKm", "clientVehicle"].includes(field)) return;
       let value = input.value;
       if (field === "title") {
         value = String(value || "").trim();
@@ -65,6 +65,8 @@ async function saveClientBillingInlineField(input) {
       } else if (field === "reportWorkerTitle" || field === "reportWorkerName") {
         value = String(value || "").trim();
         if (value === String(input.defaultValue || "").trim()) return;
+      } else if (field === "clientVehicle") {
+        if (value === reportVehicleId(todo)) return;
       } else {
         const raw = String(value || "").trim().replace(",", ".");
         if (!raw) throw new Error(field === "clientKm" ? "Vpiši kilometre ali izrecno 0." : "Vpiši ure za obračun ali izrecno 0.");
@@ -500,7 +502,14 @@ function renderClientBillingRow(line) {
       const compareHours = !warranty && !materialEntry && !noteEntry && !correction;
       const hoursDifference = compareHours ? reportHoursDifferenceText(workerHours, clientBillableHours) : "";
       const billingFields = inlineEditable && !warranty && !materialEntry && !noteEntry
-        ? `<div class="client-billing-charges client-billing-inline-fields${hoursDifference ? " has-hours-difference" : ""}" data-worker-hours="${escapeHtml(reportInputNumber(workerHours))}"><label class="client-billing-hours-field">Vpisane ure (h)<input class="client-billing-worker-hours" type="text" readonly value="${escapeHtml(reportNumber(workerHours))}" aria-label="Vpisane ure" title="Seštevek dejansko vpisanih ur vseh izvajalcev tega dogodka"></label><label class="client-billing-hours-field">Za obračun (h)<input type="number" min="0" max="16666.67" step="0.25" inputmode="decimal" data-client-billing-inline-field="clientBillableHours" data-todo-id="${escapeHtml(todo.id)}" value="${escapeHtml(reportInputNumber(clientBillableHours))}" aria-label="Za obračun ur"></label><label class="client-billing-travel-field">Stroški prevoza – ${escapeHtml(reportVehicleLabel(vehicle))} (km)<input type="number" min="0" max="1000000" step="0.1" inputmode="decimal" data-client-billing-inline-field="clientKm" data-todo-id="${escapeHtml(todo.id)}" value="${escapeHtml(reportInputNumber(clientKm, 1))}" aria-label="Stroški prevoza v kilometrih"></label><span class="client-billing-hours-difference" role="status"${hoursDifference ? "" : " hidden"}>${escapeHtml(hoursDifference)}</span></div>`
+        ? `<div class="client-billing-charges client-billing-inline-fields${hoursDifference ? " has-hours-difference" : ""}" data-worker-hours="${escapeHtml(reportInputNumber(workerHours))}">
+          <label class="client-billing-hours-field">Vpisane ure (h)<input class="client-billing-worker-hours" type="text" readonly value="${escapeHtml(reportNumber(workerHours))}" aria-label="Vpisane ure" title="Seštevek dejansko vpisanih ur vseh izvajalcev tega dogodka"></label>
+          <label class="client-billing-hours-field">Za obračun (h)<input type="text" data-calc="2" autocomplete="off" spellcheck="false" title="Število ali izračun, npr. 18+44" min="0" max="16666.67" step="0.25" data-client-billing-inline-field="clientBillableHours" data-todo-id="${escapeHtml(todo.id)}" value="${escapeHtml(reportInputNumber(clientBillableHours))}" aria-label="Za obračun ur"></label>
+          <label class="client-billing-travel-field">Stroški prevoza (km)<input type="text" data-calc="2" autocomplete="off" spellcheck="false" title="Število ali izračun, npr. 18+44" min="0" max="1000000" step="0.1" data-client-billing-inline-field="clientKm" data-todo-id="${escapeHtml(todo.id)}" value="${escapeHtml(reportInputNumber(clientKm))}" aria-label="Stroški prevoza v kilometrih"></label>
+          <label>Vozilo za stranko<select data-client-billing-inline-field="clientVehicle" data-todo-id="${escapeHtml(todo.id)}">
+            ${["personal", "van"].map(id => `<option value="${id}"${id === vehicle ? " selected" : ""}>${reportVehicleLabel(id)}</option>`).join("")}
+          </select></label>
+          <span class="client-billing-hours-difference" role="status"${hoursDifference ? "" : " hidden"}>${escapeHtml(hoursDifference)}</span></div>`
         : "";
       const charges = warranty
         ? `<span class="client-billing-warranty">Garancija \u2013 storitev se ne obra\u010duna stranki.</span>`
@@ -778,6 +787,13 @@ async function confirmClientBillFromReport(onlyEventId = "") {
       const pending = reportTodos().map(reportTodoLine).filter((line) => !line.clientBill);
       const selected = onlyEventId ? pending.filter(line => todoEventId(line.todo) === onlyEventId) : syncClientBillSelection(pending, selection);
       const eventIds = [...new Set(selected.map((line) => todoEventId(line.todo)).filter(Boolean))];
+      const invalid = [...$("clientDetailList").querySelectorAll('input[data-calc][aria-invalid="true"]')]
+        .find(input => eventIds.includes(input.closest("[data-report-row-event]")?.dataset.reportRowEvent));
+      if (invalid) {
+        showNotice("Pred potrditvijo obračuna popravi označeni izračun.");
+        invalid.focus();
+        return;
+      }
       if (!eventIds.length) {
         showNotice("Označi vsaj en vpis za obračun stranki.");
         return;
@@ -1230,7 +1246,7 @@ function installClientReportBindings1() {
     });
     $("clientDetailList").addEventListener("keydown", (event) => {
       const inlineField = event.target.closest("[data-client-billing-inline-field]");
-      if (!inlineField || event.key !== "Enter") return;
+      if (!inlineField || inlineField.matches("select") || event.key !== "Enter") return;
       if (["notes", "material"].includes(inlineField.dataset.clientBillingInlineField) && !event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
       inlineField.blur();

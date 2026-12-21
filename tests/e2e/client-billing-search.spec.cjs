@@ -180,7 +180,7 @@ test("billing compares read-only recorded hours with billable hours, including g
       make("Shared", { assignmentGroupId: "group", eventClientBillableMinutes: 240 }),
       make("Shared other", { assignmentGroupId: "group", syncUser: "bojan", end: "10:00", eventClientBillableMinutes: 240 }),
       make("Shared trashed", { assignmentGroupId: "group", trashedAt: "2026-09-20" }),
-      make("Locked", { clientBillId: "confirmed" }), make("Material", { status: "material" }), make("Note", { status: "note" }), make("Warranty", { warranty: true })];
+      make("Locked", { clientBillId: "confirmed", clientVehicle: "van", clientKm: 12 }), make("Material", { status: "material" }), make("Note", { status: "note" }), make("Warranty", { warranty: true })];
     state.clientBills = [{ id: "confirmed", status: "confirmed", eventIds: ["Locked"], confirmedAt: new Date().toISOString() }];
     state.showClientBilled = true;
     openClientReport("QA stranka 0", "qa-client-0");
@@ -191,20 +191,22 @@ test("billing compares read-only recorded hours with billable hours, including g
   for (const [item, recorded, billed, message] of [[more, "3", "4", "Za obračun je 1 h več."], [equal, "3", "3", ""], [zero, "3", "0", "Za obračun je 3 h manj."], [shared, "5", "4", "Za obračun je 1 h manj."]]) {
     await expect(item.getByRole("textbox", { name: "Vpisane ure", exact: true })).toHaveValue(recorded);
     await expect(item.getByRole("textbox", { name: "Vpisane ure", exact: true })).toHaveAttribute("readonly", "");
-    await expect(item.getByRole("spinbutton", { name: "Za obračun ur", exact: true })).toHaveValue(billed);
+    await expect(item.getByRole("textbox", { name: "Za obračun ur", exact: true })).toHaveValue(billed);
     const notice = item.locator(".client-billing-hours-difference");
     if (message) { await expect(notice).toHaveText(message); await expect(item.locator(".client-billing-charges.client-billing-inline-fields")).toHaveClass(/has-hours-difference/); }
     else { await expect(notice).toBeHidden(); await expect(item.locator(".client-billing-charges.client-billing-inline-fields")).not.toHaveClass(/has-hours-difference/); }
   }
   const locked = page.locator(".client-billing-row").filter({ has: page.locator('[data-cancel-client-bill-id="confirmed"]') });
   await expect(locked.locator(".client-billing-inline-fields")).toHaveCount(0);
+  await expect(locked.locator('[data-client-billing-inline-field="clientVehicle"]')).toHaveCount(0);
+  await expect(locked).toContainText("Kombi · 12 km");
   await expect(locked).toContainText("Vpisane ure: 3 h");
   await expect(locked).toContainText("Za obračun: 4 h");
   for (const name of ["Material", "Note", "Warranty"]) await expect(row(name).locator(".client-billing-worker-hours")).toHaveCount(0);
   for (const width of [320, 390, 768, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     const recorded = await more.locator(".client-billing-worker-hours").boundingBox();
-    const billed = await more.getByRole("spinbutton", { name: "Za obračun ur", exact: true }).boundingBox();
+    const billed = await more.getByRole("textbox", { name: "Za obračun ur", exact: true }).boundingBox();
     expect(recorded.x).toBeLessThan(billed.x);
     expect(Math.abs(recorded.y - billed.y)).toBeLessThan(2);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
@@ -212,12 +214,104 @@ test("billing compares read-only recorded hours with billable hours, including g
   }
   // Live feedback does not save or alter the recorded time until the existing
   // change handler is triggered; returning to the stored value sends no write.
-  const input = more.getByRole("spinbutton", { name: "Za obračun ur", exact: true });
+  const input = more.getByRole("textbox", { name: "Za obračun ur", exact: true });
   await input.fill("3");
   await expect(more.locator(".client-billing-hours-difference")).toBeHidden();
   await input.fill("4");
   await expect(more.locator(".client-billing-hours-difference")).toHaveText("Za obračun je 1 h več.");
   await expect(more.locator(".client-billing-worker-hours")).toHaveValue("3");
+});
+
+test("billing vehicle dropdown moves kilometers between totals without changing mileage and survives refresh", async ({ page }) => {
+  await openFixture(page);
+  const id = await page.evaluate(async () => {
+    const { todos } = await api("/api/todos", { method: "POST", body: JSON.stringify({
+      title: "Vehicle integration", client: "QA vehicle client", status: "execution",
+      date: "2032-05-11", start: "08:00", end: "09:00", syncUser: "ibro", assigneeIds: ["ibro"],
+      clientVehicle: "personal", clientKm: 17, billingKm: 4
+    }) });
+    const todo = todos.find(item => item.title === "Vehicle integration");
+    await loadAll();
+    openClientReport(todo.client, todo.clientId);
+    return todo.id;
+  });
+  const vehicle = page.locator(`select[data-client-billing-inline-field="clientVehicle"][data-todo-id="${id}"]`);
+  const km = page.locator(`[data-client-billing-inline-field="clientKm"][data-todo-id="${id}"]`);
+  const total = name => page.locator("#reportSummary dl > div").filter({ hasText: name }).locator("dd");
+  await expect(vehicle.locator("option")).toHaveText(["Osebni avto", "Kombi"]);
+  await expect(vehicle).toHaveValue("personal");
+  await expect(total("osebni avto")).toHaveText("17 km");
+  const saved = page.waitForResponse(response => response.url().endsWith(`/api/todos/${id}/client-billing-fields`) && response.request().method() === "POST");
+  await vehicle.selectOption("van");
+  expect((await saved).status()).toBe(200);
+  await expect(total("osebni avto")).toHaveText("0 km");
+  await expect(total("kombi")).toHaveText("17 km");
+  await expect(km).toHaveValue("17");
+  const stored = await page.evaluate(async id => (await api(`/api/todos/${id}`)).todo, id);
+  expect(stored).toMatchObject({ clientVehicle: "van", clientKm: 17, billingKm: 4 });
+
+  await page.reload();
+  await expect(page.locator("#app")).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await page.evaluate(async id => {
+    await loadAll();
+    const todo = state.todos.find(item => item.id === id);
+    setView("report");
+    openClientReport(todo.client, todo.clientId);
+  }, id);
+  await expect(vehicle).toHaveValue("van");
+  await expect(km).toHaveValue("17");
+});
+
+test("billing calculates kilometers on Enter and hours on blur, saving only valid numeric results", async ({ page }) => {
+  await openFixture(page);
+  const id = await page.evaluate(async () => {
+    const { todos } = await api("/api/todos", { method: "POST", body: JSON.stringify({
+      title: "Billing calculations", client: "QA calculation client", status: "execution",
+      date: "2032-05-12", start: "08:00", end: "09:00", syncUser: "ibro", assigneeIds: ["ibro"],
+      clientKm: 18, billingKm: 4
+    }) });
+    const todo = todos.find(item => item.title === "Billing calculations");
+    await loadAll();
+    openClientReport(todo.client, todo.clientId);
+    return todo.id;
+  });
+  const row = page.locator(".client-billing-row").filter({ has: page.locator(`[data-todo-id="${id}"]`) });
+  const km = row.getByRole("textbox", { name: "Stroški prevoza v kilometrih", exact: true });
+  const hours = row.getByRole("textbox", { name: "Za obračun ur", exact: true });
+  const isSave = request => request.url().endsWith(`/api/todos/${id}/client-billing-fields`) && request.method() === "POST";
+  const writes = [];
+  page.on("request", request => { if (isSave(request)) writes.push(request.postDataJSON()); });
+
+  await km.fill("18+44");
+  const kmSaved = page.waitForResponse(response => isSave(response.request()));
+  await km.press("Enter");
+  expect((await kmSaved).status()).toBe(200);
+  await expect(km).toHaveValue("62");
+  await expect(page.locator("#reportSummary")).toContainText("62 km");
+
+  await hours.fill("1,25*2");
+  const hoursSaved = page.waitForResponse(response => isSave(response.request()));
+  await hours.blur();
+  expect((await hoursSaved).status()).toBe(200);
+  await expect(hours).toHaveValue(/^2[.,]5$/);
+  await expect(row.locator(".client-billing-worker-hours")).toHaveValue("1");
+
+  await km.fill("62/0");
+  await km.press("Enter");
+  await expect(km).toHaveAttribute("aria-invalid", "true");
+  await expect(km).toHaveValue("62/0");
+  await page.locator("#confirmClientBill").click();
+  await expect(page.locator("#appNoticeMessage")).toContainText("popravi označeni izračun");
+  await expect(page.locator("#appConfirmDialog")).toBeHidden();
+  await expect(km).toBeFocused();
+  await km.fill("31*2");
+  await km.blur();
+  await expect(km).toHaveValue("62");
+  await expect(km).not.toHaveAttribute("aria-invalid", "true");
+  const stored = await page.evaluate(async id => (await api(`/api/todos/${id}`)).todo, id);
+  expect(stored).toMatchObject({ clientKm: 62, billingKm: 4, clientBillableMinutes: 150 });
+  expect(writes).toEqual([expect.objectContaining({ clientKm: 62 }), expect.objectContaining({ clientBillableHours: 2.5 })]);
 });
 
 test("saving billable hours preserves worker time and survives refresh", async ({ page }) => {
@@ -232,7 +326,7 @@ test("saving billable hours preserves worker time and survives refresh", async (
   });
   const row = page.locator(".client-billing-row").filter({ has: page.locator(`[data-todo-id="${id}"]`) });
   await expect(row.locator(".client-billing-worker-hours")).toHaveValue("3");
-  const field = row.getByRole("spinbutton", { name: "Za obračun ur", exact: true });
+  const field = row.getByRole("textbox", { name: "Za obračun ur", exact: true });
   const saved = page.waitForResponse(response => response.url().includes(`/api/todos/${id}/client-billing-fields`) && response.request().method() === "POST");
   await field.fill("4");
   await field.press("Enter");
@@ -245,6 +339,6 @@ test("saving billable hours preserves worker time and survives refresh", async (
   await page.waitForLoadState("networkidle");
   await page.evaluate(async id => { await loadAll(); const todo = state.todos.find(t => t.id === id); setView("report"); openClientReport(todo.client, todo.clientId); }, id);
   await expect(row.locator(".client-billing-worker-hours")).toHaveValue("3");
-  await expect(row.getByRole("spinbutton", { name: "Za obračun ur", exact: true })).toHaveValue("4");
+  await expect(row.getByRole("textbox", { name: "Za obračun ur", exact: true })).toHaveValue("4");
   await expect(row.locator(".client-billing-hours-difference")).toHaveText("Za obračun je 1 h več.");
 });

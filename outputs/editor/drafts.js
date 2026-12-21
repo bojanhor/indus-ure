@@ -2,6 +2,7 @@
 function createCreationDrafts({
   $,
   state,
+  readCalculation,
   offlineStoreRequest,
   openTodoDialog,
   selectedTodoFormAssignees,
@@ -16,8 +17,9 @@ function todoCreationDraftFromForm() {
         state.todoCreationTaskStatus || (moduleValues.timeEntryStatusIds.has(selectedStatus) ? "open" : selectedStatus)
       ).id;
       const optionalNumber = (id) => {
-        const value = String($(id).value || "").trim();
-        return value === "" ? undefined : Number(value);
+        // A draft can be taken mid-expression, before change/blur.
+        try { return readCalculation($(id)); }
+        catch { return undefined; }
       };
       return {
         _creationMode: state.todoHoursSourceId

@@ -238,6 +238,9 @@ test("šef lahko v poročilu neposredno spremeni obračunska polja, potrjen obra
       headers: bojan,
       body: JSON.stringify({
         title: "Hitro urejanje obračuna",
+        clientVehicle: "personal",
+        clientKm: 12.5,
+        billingKm: 7,
         client: "Poročilna testna stranka",
         status: "execution",
         date: "2026-08-20",
@@ -304,6 +307,19 @@ test("šef lahko v poročilu neposredno spremeni obračunska polja, potrjen obra
     });
     assert.equal(forbidden.status, 403, forbidden.body);
 
+    const changeVehicle = (headers, clientVehicle) => request(port, `/api/todos/${created.id}/client-billing-fields`, {
+      method: "POST", headers, body: JSON.stringify({ clientVehicle })
+    });
+    assert.equal((await changeVehicle(ibro, "van")).status, 403);
+    assert.equal((await changeVehicle(bojan, "truck")).status, 400);
+    const vehicle = await changeVehicle(bojan, "van");
+    assert.equal(vehicle.status, 200, vehicle.body);
+    const changedVehicle = JSON.parse(vehicle.body).todos.find(todo => todo.id === created.id);
+    assert.equal(changedVehicle.clientVehicle, "van");
+    assert.equal(changedVehicle.clientKm, 12.5);
+    assert.equal(changedVehicle.billingKm, 7);
+    assert.equal(changedVehicle.revisionHistory.at(-1).snapshot.clientVehicle, "personal");
+
     const bill = await request(port, "/api/client-bills", {
       method: "POST", headers: bojan,
       body: JSON.stringify({
@@ -315,6 +331,7 @@ test("šef lahko v poročilu neposredno spremeni obračunska polja, potrjen obra
       })
     });
     assert.equal(bill.status, 201, bill.body);
+    assert.equal(JSON.parse(bill.body).clientBill.lines[0].clientVehicle, "van");
     const locked = await request(port, `/api/todos/${encodeURIComponent(created.id)}/client-billing-fields`, {
       method: "POST", headers: bojan, body: JSON.stringify({ title: "Ne sme se spremeniti" })
     });
@@ -324,6 +341,7 @@ test("šef lahko v poročilu neposredno spremeni obračunska polja, potrjen obra
       method: "POST", headers: bojan, body: JSON.stringify({ material: "Locked" })
     });
     assert.equal(lockedMaterial.status, 403);
+    assert.equal((await changeVehicle(bojan, "personal")).status, 403);
     assert.equal((await request(port, `/api/todos/${created.id}/client-billing-fields`, { method: 'POST', headers: bojan, body: JSON.stringify({ reportWorkerName: 'Locked' }) })).status, 403);
   } finally {
     await stop(child);

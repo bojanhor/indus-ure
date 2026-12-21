@@ -5,14 +5,14 @@ Datirani razdelki spodaj beležijo posamezne izdaje; dejansko aktivno izdajo pok
 
 ## Mesečni koledar: ročni vrstni red znotraj dneva
 
-Na dnevu z vsaj dvema primernima enodnevnima opraviloma brez ure odpri meni
-»Možnosti dneva« (kazalec nad `⋯` ali dotik) in izberi »Razvrsti opravila«.
-Črta nad ali pod kartico pokaže mesto spusta. Na telefonu poteg pred
-pridržanjem premika koledar; na tipkovnici uporabi ↑/↓ na izbrani kartici.
-»Končaj« ali Escape vrne običajne premike. Spust zunaj istega dne, na skupino
-ali na časovni vpis med razvrščanjem nima učinka. Pri navadnem vlečenju se
-še vedno ločeno označita ciljni datum ali dodajanje v skupino. Zaprta skupina
+Enodnevno opravilo brez ure povleci nad ali pod drugo tako opravilo istega
+dne. Črta na kartici pokaže mesto spusta. Na telefonu kartico najprej
+pridrži; poteg pred pridržanjem premika koledar. Pri istem vlečenju se še
+vedno ločeno označita ciljni datum ali dodajanje v skupino. Zaprta skupina
 se po kratkem pridržanju razpre; prezgoden spust ne spremeni skupine ali datuma.
+
+Posebnega načina za razvrščanje ni. Na izbrani kartici s tipkovnico uporabi
+Alt+↑ ali Alt+↓. Dnevni pregled odpreš s klikom na glavo dneva.
 
 Shrani se samo skupni `calendarOrder`; isti red uporabljata mesečni in dnevni
 pregled. API ohrani mesta opravil, ki niso v vidnem filtru, in preveri pravice

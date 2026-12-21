@@ -32,6 +32,7 @@ function createContactLinks({ escapeHtml, showNotice = () => {} }) {
     return html + escapeHtml(text.slice(last));
   }
   function enhanceField(field) {
+    if (field?.hasAttribute?.("data-calc")) return;
     if (!field?.matches?.('textarea, input[type="text"], input[type="tel"], input[type="email"], input[type="url"]') || field.closest(".client-autocomplete") || field.matches('[role="combobox"]')) return;
     let actions = fieldActions.get(field);
     if (!actions?.isConnected) actions = null;

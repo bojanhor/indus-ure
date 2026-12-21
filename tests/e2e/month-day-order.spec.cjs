@@ -35,48 +35,69 @@ async function point(locator, yRatio = 0.5) {
 }
 const move = (page, p) => page.mouse.move(p.x, p.y, { steps: 7 });
 
-test('hover opens the day menu, sorting on the same day is distinct from a date move or group drop', async ({ page }, info) => {
+test('ordinary drag changes the order of untimed tasks in the same day without opening a menu', async ({ page }) => {
   const initial = await order(page), before = await schedule(page);
   expect(initial).toHaveLength(3);
-  const options = day(page).locator('[data-month-day-options]');
-  await options.scrollIntoViewIfNeeded();
-  await options.hover();
-  await expect(page.locator('#monthDayMenu')).toBeVisible();
-  await page.locator('#monthDayStartOrder').click();
-  await expect(day(page)).toHaveClass(/month-day-order-active/);
-  await expect(page.locator('#monthDayOrderStatus')).toBeVisible();
+  await expect(page.locator('[data-month-day-options], #monthDayMenu, #monthDayStartOrder, #monthDayOrderStatus')).toHaveCount(0);
+  await expect(day(page).locator('.day-head').getByText('⋯', { exact: true })).toHaveCount(0);
+  await cards(page).last().scrollIntoViewIfNeeded();
 
-  const writes = [];
-  page.on('request', request => {
-    if (['POST', 'PUT'].includes(request.method()) && /\/api\/todos(?:\/|$)/.test(request.url())) writes.push(new URL(request.url()).pathname);
-  });
-  const group = day(page).locator('.month-group');
-  const from = await point(cards(page).first());
-  await move(page, from); await page.mouse.down();
-  await move(page, await point(group));
-  await expect(group).not.toHaveClass(/month-drag-target/);
-  await expect(page.locator('#todoDragActions')).toBeHidden();
-  await move(page, await point(day(page, next).locator('.day-head'))); await page.mouse.up();
-  expect(writes).toEqual([]);
+  const timed = day(page).locator('.day-todo').filter({ hasText: 'Termin' });
+  await move(page, await point(cards(page).first())); await page.mouse.down();
+  await move(page, await point(cards(page).last(), 0.8));
+  await expect(cards(page).last()).toHaveClass(/month-order-after/);
+  await move(page, await point(timed)); await page.mouse.up();
+  await expect(cards(page).last()).not.toHaveClass(/month-order-after/);
   expect(await order(page)).toEqual(initial);
 
   await move(page, await point(cards(page).first())); await page.mouse.down();
   await move(page, await point(cards(page).last(), 0.8));
   await expect(cards(page).last()).toHaveClass(/month-order-after/);
+  const saved = page.waitForResponse(r => r.url().endsWith('/api/todos/calendar-order') && r.request().method() === 'POST');
+  await page.mouse.up();
+  expect((await saved).ok()).toBe(true);
+  await expect.poll(() => order(page)).toEqual([initial[1], initial[2], initial[0]]);
+  expect(await schedule(page)).toEqual(before);
+  await expect(page.locator('#todoDialog')).toBeHidden();
+  await day(page).locator('.day-head').click();
+  await expect(page.locator('#dayTimelineDialog')).toBeVisible();
+  await expect(page.locator('#dayTimelineTitle')).toContainText('14. apr');
+});
+
+test('direct sorting, keyboard shortcuts, date targets and group drops coexist without a separate mode', async ({ page }, info) => {
+  const initial = await order(page), before = await schedule(page);
+  expect(initial).toHaveLength(3);
+  await day(page).evaluate(el => el.scrollIntoView({ block: 'center', inline: 'center' }));
+
+  const writes = [];
+  page.on('request', request => {
+    if (['POST', 'PUT'].includes(request.method()) && /\/api\/todos(?:\/|$)/.test(request.url())) writes.push(new URL(request.url()).pathname);
+  });
+  await move(page, await point(cards(page).last())); await page.mouse.down();
+  await move(page, await point(cards(page).first(), 0.2));
+  await expect(cards(page).first()).toHaveClass(/month-order-before/);
+  await move(page, await point(day(page, next).locator('.day-head')));
+  await expect(day(page, next)).toHaveClass(/month-drag-target/);
+  await expect(cards(page).first()).not.toHaveClass(/month-order-before/);
+  expect(writes).toEqual([]);
+  await move(page, await point(cards(page).first(), 0.2));
+  await expect(day(page, next)).not.toHaveClass(/month-drag-target/);
+  await expect(cards(page).first()).toHaveClass(/month-order-before/);
   await page.screenshot({ path: info.outputPath('monthly-sort-drop.png') });
   await page.mouse.up();
-  await expect.poll(() => order(page)).toEqual([initial[1], initial[2], initial[0]]);
+  await expect.poll(() => order(page)).toEqual([initial[2], initial[0], initial[1]]);
   expect(writes).toEqual(['/api/todos/calendar-order']);
   expect(await schedule(page)).toEqual(before);
 
-  await cards(page).last().focus();
-  await page.keyboard.press('ArrowUp');
-  await expect.poll(() => order(page)).toEqual([initial[1], initial[0], initial[2]]);
+  await cards(page).first().focus();
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect.poll(() => order(page)).toEqual([initial[0], initial[2], initial[1]]);
   await expect(cards(page).nth(1)).toBeFocused();
-  await page.keyboard.press('Escape');
-  await expect(page.locator('#monthDayOrderStatus')).toBeHidden();
+  await page.keyboard.press('Alt+ArrowUp');
+  await expect.poll(() => order(page)).toEqual([initial[2], initial[0], initial[1]]);
+  await expect(cards(page).first()).toBeFocused();
 
-  // The unmodified drag still exposes the regular actions and group hover.
+  const group = day(page).locator('.month-group');
   await move(page, await point(cards(page).nth(1))); await page.mouse.down();
   await move(page, await point(group.locator('.month-group-head')));
   await expect(group).toHaveClass(/month-group-hover-pending/);
@@ -91,14 +112,11 @@ test('hover opens the day menu, sorting on the same day is distinct from a date 
 
 test.describe('phone touch', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 740 } });
-  test('slides before holding pan both axes; a held move changes order only', async ({ page }) => {
+  test('slides before holding pan both axes; a held move reorders without enabling a mode', async ({ page }) => {
     const cdp = await page.context().newCDPSession(page);
     const send = (type, p) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: p ? [p] : [] });
     try {
-      const options = day(page).locator('[data-month-day-options]');
-      await options.tap();
-      await expect(page.locator('#monthDayMenu')).toBeVisible();
-      await page.locator('#monthDayStartOrder').tap();
+      await expect(day(page).locator('[data-month-day-options]')).toHaveCount(0);
       const initial = await order(page), before = await schedule(page);
       const scroll = () => page.evaluate(() => [document.querySelector('.calendar-shell').scrollLeft, scrollY]);
       const reveal = () => cards(page).first().evaluate(el => el.scrollIntoView({ block: 'center', inline: 'center' }));
