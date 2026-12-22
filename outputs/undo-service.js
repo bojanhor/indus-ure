@@ -263,6 +263,7 @@ function undoActionLabel({ req, actor, beforeState, afterState }) {
     if (method === "POST" && pathname === "/api/todos") return prefix + " ustvaril dogodek \u00bb" + title + "\u00ab";
     if (method === "DELETE") return prefix + " izbrisal dogodek \u00bb" + title + "\u00ab";
     if (pathname.endsWith("/reorder")) return prefix + " prerazvrstil opravila";
+    if (pathname.endsWith("/calendar-order")) return prefix + " prerazvrstil dogodke v koledarju";
     if (pathname.endsWith("/bulk-client")) return prefix + " paketno zamenjal stranko pri izbranih dogodkih";
     return prefix + " spremenil dogodek \u00bb" + title + "\u00ab";
   }

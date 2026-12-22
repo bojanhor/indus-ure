@@ -39,7 +39,9 @@ for (const pointer of ['mouse', 'touch']) test(`${pointer}: search result drops 
       await target.evaluate(el => el.scrollIntoView({ block: 'center' }));
       const from = await result.boundingBox();
       const x = from.x + Math.min(40, from.width / 2), y = from.y + from.height / 2;
-      const request = page.waitForRequest(r => r.method() === 'PUT' && r.url().endsWith('/api/todos/' + todo.id));
+      const request = page.waitForRequest(r => todo.title.endsWith('span')
+        ? r.method() === 'PUT' && r.url().endsWith('/api/todos/' + todo.id)
+        : r.method() === 'POST' && r.url().endsWith('/api/todos/calendar-order') && r.postDataJSON().sourceId === todo.id);
       if (touch) {
         await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
       } else {

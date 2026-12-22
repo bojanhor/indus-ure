@@ -85,8 +85,11 @@ const TaskGroups = (() => {
     const schedules = scheduleIndex(db);
     return [...index(db).values()].filter(entry => maySeeGroup(entry, user)).map(({ group, todos }) => {
       const visibleTodos = todos.filter(todo => maySeeTodo(todo, user));
+      const eventIds = [...new Set(visibleTodos.map(eventId))];
+      const monthRank = id => schedules.get(id)?.member.monthOrder || 0;
+      const monthOrderIds = eventIds.filter(monthRank).sort((a, b) => monthRank(a) - monthRank(b));
       return {
-        ...group, eventIds: [...new Set(visibleTodos.map(eventId))],
+        ...group, eventIds, ...(monthOrderIds.length ? { monthOrderIds } : {}),
         dateFollowerIds: [...new Set(visibleTodos.filter(todo => followsDate(schedules.get(eventId(todo))?.member, todo, group)).map(eventId))]
       };
     });
@@ -123,7 +126,7 @@ const TaskGroups = (() => {
           .map(todo => ({ id: todo.id, title: todo.title })) };
     });
   }
-  return { eventId, eligible, active, idForCard, index, maySeeGroup, maySeeTodo, dissolveWarning, visible, clean, prune, card, exported,
+  return { eventId, eligible, active, idForCard, index, maySeeGroup, maySeeTodo, dissolveWarning, visible, clean, prune, card, exported, dateOk,
     sameDates, followsDate, withGroupDate, scheduleIndex, effectiveTodo, calendarTodos, freezeFollowers, updateMembershipDate };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = TaskGroups;

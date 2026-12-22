@@ -2525,6 +2525,48 @@ function sharedManualOrderBefore(db, { domain = "active", bucket = "unsorted" } 
   return (values.length ? Math.min(...values) : 0) - 1;
 }
 
+function applyMonthPlacement(db, user, input) {
+  return require("./month-placement").place(db, user, input, {
+    locked: todo => todoAssignmentEditLockConflict(db, todo, user),
+    validate(row, date) {
+      let items = row.copies;
+      if (row.folder) {
+        const schedules = taskGroups.scheduleIndex(db);
+        const follows = new Set(row.folder.todos.filter(todo => taskGroups.followsDate(
+          schedules.get(taskGroups.eventId(todo))?.member, todo, row.folder.group
+        )).map(taskGroups.eventId));
+        items = db.todos.filter(todo => follows.has(taskGroups.eventId(todo)));
+        if (items.some(todo => todoEditLockConflict(todo.id, user, ""))) {
+          return { status: 409, error: "Nekdo trenutno ureja opravilo v skupini." };
+        }
+      }
+      if (payrollLockForTodos(db, items) || clientBillLockForTodos(db, items)) {
+        return { status: 403, error: "Premik ni mogoč zaradi potrjenega obračuna." };
+      }
+      if (!row.folder) {
+        const error = validateTodo({ ...row.todo, date, endDate: date }, { db, previousTodo: row.todo });
+        if (error) return { status: 400, error };
+      }
+    },
+    reschedule(row, date) {
+      if (row.folder) {
+        taskGroups.freezeFollowers(db, row.folder);
+        const group = row.folder.group;
+        Object.assign(group, taskGroupRecord(db, user, { date, endDate: date }, sharedManualOrderBefore, group));
+        return;
+      }
+      const now = new Date().toISOString();
+      const action = "prestavljen na " + date + " v koledarju";
+      for (const todo of row.copies) {
+        const next = { ...todo, date, endDate: date, updatedAt: now, updatedBy: user.id, updatedByName: user.name,
+          history: [...(todo.history || []), audit(user, action)] };
+        next.revisionHistory = appendTodoRevision(todo, next, user, action, now);
+        Object.assign(todo, next);
+      }
+    }
+  });
+}
+
 function applySharedManualTodoOrder(db, user, input = {}) {
   const sourceId = String(input.sourceId || "").trim();
   const targetId = String(input.targetId || "").trim();
@@ -6139,10 +6181,11 @@ async function handleApi(req, res) {
       const user = await requireUser(req, res);
       if (!user) return;
       const body = await readBody(req), db = await readRequestDb(req);
-      const result = require("./calendar-order").reorder(db, user, body, todo => todoAssignmentEditLockConflict(db, todo, user));
+      const result = Object.hasOwn(body, "date") ? applyMonthPlacement(db, user, body)
+        : require("./calendar-order").reorder(db, user, body, todo => todoAssignmentEditLockConflict(db, todo, user));
       if (result.error) { sendJson(res, result.status || 400, { error: result.error }); return; }
       await writeDbAsync(db);
-      sendJson(res, 200, { todos: visibleTodosForUser(db, user) });
+      sendJson(res, 200, { todos: visibleTodosForUser(db, user), taskGroups: taskGroups.visible(db, user) });
       return;
     }
     if (url.pathname === "/api/todos/reorder" && req.method === "POST") {

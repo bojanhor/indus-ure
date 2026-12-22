@@ -25,7 +25,7 @@ test.beforeEach(async ({ page, context }) => {
 test.afterEach(async () => { await app?.stop(); });
 
 const day = (page, key = date) => page.locator(`.day[data-date="${key}"]`);
-const cards = page => day(page).locator('[data-month-order-id]');
+const cards = page => day(page).locator('.day-single-untimed > [data-month-order-id]:not(.month-timed)');
 const order = page => cards(page).locator('.day-todo-title').allTextContents();
 const schedule = page => page.evaluate(async () => (await api('/api/todos')).todos.map(t => [t.id, t.date, t.endDate, t.start, t.end, t.assigneeIds]).sort());
 async function point(locator, yRatio = 0.5) {
@@ -46,7 +46,9 @@ test('ordinary drag changes the order of untimed tasks in the same day without o
   await move(page, await point(cards(page).first())); await page.mouse.down();
   await move(page, await point(cards(page).last(), 0.8));
   await expect(cards(page).last()).toHaveClass(/month-order-after/);
-  await move(page, await point(timed)); await page.mouse.up();
+  await move(page, await point(timed, 0.8));
+  await expect(timed).toHaveClass(/month-order-after/);
+  await move(page, await point(cards(page).first())); await page.mouse.up();
   await expect(cards(page).last()).not.toHaveClass(/month-order-after/);
   expect(await order(page)).toEqual(initial);
 

@@ -88,7 +88,8 @@ test('moving a personal month card does not submit or remove coworker assignment
   const target = page.locator('#calendar .day[data-date="2026-10-21"]');
   await card.scrollIntoViewIfNeeded();
   const from = await card.boundingBox(), to = await target.boundingBox();
-  const request = page.waitForRequest(r => r.method() === 'PUT' && r.url().endsWith('/api/todos/' + id));
+  const request = page.waitForRequest(r => r.method() === 'POST'
+    && r.url().endsWith('/api/todos/calendar-order') && r.postDataJSON().sourceId === id);
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
   await page.mouse.down();
   await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });

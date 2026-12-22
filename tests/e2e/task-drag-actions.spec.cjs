@@ -115,7 +115,7 @@ test('raised drop panel does not scroll early and leaves the last calendar row r
   await expect.poll(async () => (await call(page, '/api/todos/' + source.id)).data.todo.date).toBe(targetDate);
 });
 
-test('month: dropping on the calendar group changes membership, never date, time or coworkers', async ({ page }) => {
+test('month: dropping on the calendar group changes membership and date, never time or coworkers', async ({ page }) => {
   const { source, id } = await seed(page);
   await openMonth(page);
   const task = page.locator('#calendar .day-todo').filter({ hasText: title });
@@ -125,7 +125,7 @@ test('month: dropping on the calendar group changes membership, never date, time
   });
   await expect.poll(() => groupMembers(page, id)).toEqual([source.assignmentGroupId]);
   const latest = (await call(page, '/api/todos/' + source.id)).data.todo;
-  expect(latest).toMatchObject({ date, endDate: date, start: '10:00', end: '11:30', assigneeIds: ['bojan','ibro'] });
+  expect(latest).toMatchObject({ date: '2032-04-02', endDate: '2032-04-02', start: '10:00', end: '11:30', assigneeIds: ['bojan','ibro'] });
   await expect(page.locator('#todoGroupDropDialog')).toBeHidden();
 });
 

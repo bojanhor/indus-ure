@@ -6,6 +6,15 @@ const CalendarOrder = (() => {
     && !todo.archivedAt && !todo._absence && (!todo.endDate || todo.endDate === todo.date)
     && !["execution", "meal", "drive", "purchase", "material"].includes(todo.status));
   const rank = todo => Number.isFinite(Number(todo.calendarOrder)) ? Number(todo.calendarOrder) : 0;
+  // Until a day is arranged, keep its existing all-day then chronological
+  // layout. After a drop, times are labels, not mandatory sort positions.
+  function compareMonth(a, b) {
+    const timeRank = item => item.start && item.end && !rank(item) ? Infinity : rank(item);
+    return timeRank(a) - timeRank(b)
+      || String(a.start || "").localeCompare(String(b.start || ""))
+      || String(a.end || "").localeCompare(String(b.end || ""))
+      || compare(a, b);
+  }
   const duration = todo => Math.max(0, Date.parse(todo.endDate || todo.date) - Date.parse(todo.date)) || 0;
   function compareUntimed(a, b) {
     return duration(a) - duration(b) || compare(a, b);
@@ -53,6 +62,6 @@ const CalendarOrder = (() => {
     result.forEach((group, index) => group.forEach(todo => { todo.calendarOrder = index + 1; }));
     return { changed: true };
   }
-  return { eligible, compare, compareUntimed, duration, reorder };
+  return { eligible, compare, compareMonth, compareUntimed, duration, reorder };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = CalendarOrder;

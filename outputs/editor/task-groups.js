@@ -222,11 +222,19 @@ function createTaskGroupUi() {
       // Continuations without a label only show the toggle while open.
       toggle.hidden = !showToggle && !expanded;
       if (!expanded || panel.childNodes.length) return;
-      const visible = sortedMembers(members(group).filter(item => calendarWorkerMatchesIds(item, state.calendarWorkerIds)));
+      const visible = sortedMembers(uniqueTodosByEventId(members(group).filter(item => calendarWorkerMatchesIds(item, state.calendarWorkerIds))));
+      const positions = new Map((group.monthOrderIds || []).map((id, i) => [id, i + 1]));
+      visible.sort((a, b) => (positions.get(todoEventId(a)) || 0) - (positions.get(todoEventId(b)) || 0));
       for (const item of visible) {
         const row = createMonthTodoCard(item);
         row.classList.add("task-group-event-link");
-        row.onclick = () => run(() => openTodoDialog(item));
+        monthDayOrder.markCard(row, item, day);
+        row.addEventListener("pointerdown", event => beginMonthTodoPointerDrag(event, row, item, day));
+        row.addEventListener("lostpointercapture", cancelMonthTodoPointerDrag);
+        row.onclick = event => {
+          if (Date.now() - lastMonthTodoDragAt < 450) { event.preventDefault(); return; }
+          run(() => openTodoDialog(item));
+        };
         panel.append(row);
       }
       if (!visible.length) {
