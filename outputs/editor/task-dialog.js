@@ -804,6 +804,9 @@ function installTaskCreationBindings1() {
               ? openNoteEntryDialog({ draft })
             : openTodoDialog({ ...draft, date, status: draft._taskStatus || "open", _adminCreate: isAdminView() })
         );
+        // A tab switch reuses the same dialog, so there is no close event
+        // to flush the draft before a reload. Save the new mode immediately.
+        persistTodoCreationDraft().catch(() => {});
         if (!quickTransition) return;
         const nextMode = wantsHours ? "hours" : wantsMaterial ? "material" : wantsNote ? "note" : "task";
         state.quickCreateMode = nextMode;
