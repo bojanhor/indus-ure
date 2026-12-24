@@ -5,6 +5,11 @@ const crypto = require("node:crypto");
 const { workerKmRateForUser, workerCommuteKmRateForUser } = require("./worker-billing-settings");
 const PayrollTravel = require("./payroll-travel");
 
+function cleanPaymentMutationId(value) {
+  const id = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id) ? id : "";
+}
+
 function createPayrollRules({ isDateKey, nonnegativeNumber, defaultHourlyRateForUser, cleanUserId, signedNumber, isTrashedTodo, correctionPayrollLine, PAYROLL_STATUSES, PAYROLL_PAID_TODO_STATUSES }) {
 // BEGIN preserved payroll rules
 function payrollRange(input = {}) {
@@ -272,6 +277,9 @@ function normalizePayroll(input, db) {
     if (amount === null || amount <= 0) return null;
     return { id: String(payment?.id || crypto.randomUUID()), amount: Number(amount.toFixed(2)), note: String(payment?.note || "").trim().slice(0, 1_000), createdAt: String(payment?.createdAt || new Date().toISOString()), createdBy: String(payment?.createdBy || "system"), createdByName: String(payment?.createdByName || "") };
   }).filter(Boolean);
+  // Keep only retired IDs, not amounts or notes. Older snapshots have no such field.
+  const deletedPaymentIds = Array.isArray(input?.deletedPaymentIds)
+    ? [...new Set(input.deletedPaymentIds.map(cleanPaymentMutationId).filter(Boolean))] : [];
   const createdAt = String(input?.createdAt || new Date().toISOString());
   return finalizePayrollAmounts({
     id: String(input?.id || crypto.randomUUID()),
@@ -288,8 +296,10 @@ function normalizePayroll(input, db) {
     clientReceiptAmount,
     personalPurchaseIds,
     personalPurchaseAmount,
+    ...(Array.isArray(input.financialLines) ? { financialLines: input.financialLines } : {}),
     payoutAmount: Number((totals.totalAmount + advanceAmount + clientReceiptAmount - personalPurchaseAmount).toFixed(2)),
     payments,
+    ...(deletedPaymentIds.length ? { deletedPaymentIds } : {}),
     paidAmount: Number((status === "paid" && payments.length === 0 ? Math.max(0, totals.totalAmount + advanceAmount + clientReceiptAmount - personalPurchaseAmount) : payments.reduce((sum, payment) => sum + payment.amount, 0)).toFixed(2)),
     remainingAmount: 0,
     ...totals,
@@ -363,12 +373,17 @@ function buildPayrollSnapshot(db, workerId, rangeInput, previous = {}, note = un
     .filter((item) => !lockedClientReceiptIds.has(String(item.id || "")));
   const personalPurchases = payrollPersonalPurchases(db, workerId, range)
     .filter((item) => !lockedPersonalPurchaseIds.has(String(item.id || "")));
-  return normalizePayroll({ ...previous, workerId, ...range, lines, advanceIds: advances.map((item) => item.id), advanceAmount: advances.reduce((total, item) => total + Number(item.amount || 0), 0), clientReceiptIds: clientReceipts.map((item) => item.id), clientReceiptAmount: clientReceipts.reduce((total, item) => total + Number(item.amount || 0), 0), personalPurchaseIds: personalPurchases.map((item) => item.id), personalPurchaseAmount: personalPurchases.reduce((total, item) => total + Number(item.amount || 0), 0), note: note === undefined ? previous.note : note }, db);
+  // Capture only the display fields, never live references or attachments.
+  const financialLines = [...advances, ...clientReceipts, ...personalPurchases]
+    .map(({ id, date, reason, amount }) => ({ id, date, reason, amount }));
+  return normalizePayroll({ ...previous, workerId, ...range, lines, financialLines, advanceIds: advances.map((item) => item.id), advanceAmount: advances.reduce((total, item) => total + Number(item.amount || 0), 0), clientReceiptIds: clientReceipts.map((item) => item.id), clientReceiptAmount: clientReceipts.reduce((total, item) => total + Number(item.amount || 0), 0), personalPurchaseIds: personalPurchases.map((item) => item.id), personalPurchaseAmount: personalPurchases.reduce((total, item) => total + Number(item.amount || 0), 0), note: note === undefined ? previous.note : note }, db);
 }
 
 function payrollForUser(db, user) {
   const payrolls = db.payrolls || [];
-  return user.role === "boss" ? payrolls : payrolls.filter((payroll) => payroll.workerId === user.id);
+  return user.role === "boss" ? payrolls : payrolls
+    .filter((payroll) => payroll.workerId === user.id)
+    .map(({ deletedPaymentIds, ...payroll }) => payroll);
 }
 
 function payrollLockForTodos(db, todos = []) {
@@ -384,4 +399,4 @@ function payrollLockForTodos(db, todos = []) {
   return { payrollRange, payrollNextDate, payrollSequenceError, isPayrollMonth, payrollPeriodEnded, scheduledPayrollMinutesForTodo, payrollMinutesForTodo, payrollLineForTodo, commuteKmOneWayForUser, withDailyCommuteInPayroll, payrollTotals, payrollAdvances, payrollPersonalPurchases, payrollClientReceipts, payrollWorkerForTodo, normalizePayroll, finalizePayrollAmounts, lockedPayrollLineTodoIds, lockedPayrollFinancialIds, buildPayrollSnapshot, payrollForUser, payrollLockForTodos };
 }
 
-module.exports = { createPayrollRules };
+module.exports = { createPayrollRules, cleanPaymentMutationId };

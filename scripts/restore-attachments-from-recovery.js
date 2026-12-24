@@ -26,7 +26,7 @@ async function tarBuffer(archive, entry) { return (await run("tar", ["-xOf", arc
 async function archiveEntries(archive) { return new Set((await run("tar", ["-tzf", archive])).stdout.split(/\r?\n/).filter(Boolean)); }
 
 async function readBackupRows(databaseName) {
-  const sql = `select json_build_object('taskId', t.id, 'photos', t.data->'photos', 'attachments', json_agg(json_build_object('id', a.id, 'mimeType', a.mime_type, 'byteSize', a.byte_size, 'storageKey', a.storage_key, 'thumbnailKey', a.thumbnail_key, 'data', a.data))) from indus_tasks t cross join lateral jsonb_array_elements(coalesce(t.data->'photos','[]'::jsonb)) p join indus_attachments a on a.id = p->>'attachmentId' group by t.id, t.data order by t.id;`;
+  const sql = `select json_build_object('taskId', t.id, 'photos', t.data->'photos', 'attachments', json_agg(json_build_object('id', a.id, 'mimeType', a.mime_type, 'byteSize', a.byte_size, 'storageKey', a.storage_key, 'thumbnailKey', a.thumbnail_key, 'data', a.data))) from indus_tasks t cross join lateral jsonb_array_elements(coalesce(t.data->'photos','[]'::jsonb)) p join indus_attachments a on a.id in (p->>'attachmentId', p#>>'{imageEdit,source,attachmentId}') group by t.id, t.data order by t.id;`;
   const stdout = (await asPostgres(["psql", "-d", databaseName, "-At", "-c", sql])).stdout;
   return stdout.split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
 }
@@ -88,15 +88,18 @@ async function main() {
         const data = live.data && typeof live.data === "object" ? live.data : {};
         const existing = Array.isArray(data.photos) ? data.photos : [];
         const existingIds = new Set(existing.map((photo) => String(photo?.attachmentId || "")).filter(attachmentId));
-        const attachments = [];
+        const byId = new Map();
         const photos = [];
         for (const photo of source.photos) {
-          const attachment = source.attachmentById.get(photo.attachmentId);
-          const storageKey = safeKey(attachment.storageKey, attachment.id, "objects");
-          if (!storageKey || !archiveFiles.has(`media/${storageKey}`)) continue;
+          // Treat the rendered copy and its editable source as a unit.
+          const ids = [photo.attachmentId];
+          if (photo.imageEdit) ids.push(photo.imageEdit.source?.attachmentId);
+          const files = ids.map(key => source.attachmentById.get(key));
+          if (!files.every(file => file && safeKey(file.storageKey, file.id, "objects") && archiveFiles.has(`media/${file.storageKey}`))) continue;
           photos.push(photo);
-          attachments.push({ ...attachment, storageKey, thumbnailKey: safeKey(attachment.thumbnailKey, attachment.id, "thumbnails") });
+          for (const file of files) byId.set(file.id, { ...file, thumbnailKey: safeKey(file.thumbnailKey, file.id, "thumbnails") });
         }
+        const attachments = [...byId.values()];
         if (photos.length) plan.push({ id, data, photos: [...existing, ...photos.filter((photo) => !existingIds.has(photo.attachmentId))], attachments });
       }
 

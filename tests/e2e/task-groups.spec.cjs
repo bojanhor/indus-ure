@@ -37,11 +37,72 @@ async function reload(page) {
   const snapshot = (await api(page, '/api/bootstrap')).result;
   await page.evaluate(snapshot => { applyBootstrapSnapshot(snapshot); render(); }, snapshot);
 }
+async function effectiveDates(page, members) {
+  return page.evaluate(ids => ids.map(id => {
+    const todo = state.todos.find(item => item.id === id);
+    return taskGroupUi.calendarProjection(todo).date || '';
+  }), members.map(todo => todo.id));
+}
+async function assignGroupDate(page, group, date) {
+  await page.locator(`.task-group-card[data-task-group-id="${group.id}"] .task-group-edit`).click();
+  await page.locator('#taskGroupDate').fill(date);
+  await page.locator('#taskGroupDate').dispatchEvent('change');
+  await expect(page.locator('#taskGroupEndDate')).toHaveValue(date);
+  await page.locator('#saveTaskGroup').click();
+}
 async function chooseGroupTime(page, hour, minute) {
   const picker = page.locator('#taskGroupQuickTimePicker');
   await picker.locator(`[data-time-picker-hour="${hour}"]`).click();
   await picker.locator(`[data-time-picker-minute="${minute}"]`).click();
 }
+test('boss loads task history only on expansion and browses both ways without collapsing it', async ({ page }) => {
+  await login(page);
+  const { Samostojno: todo } = await seed(page);
+  const endpoint = '/api/todos/' + todo.id;
+  const title = 'Posodobljeno opravilo QA';
+  const updated = await api(page, endpoint, 'PUT', { ...todo, title, assigneeIds: ['bojan'] });
+  expect(updated.status, updated.error).toBe(200);
+
+  const historyUrl = endpoint + '/history';
+  const requests = [];
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === historyUrl) requests.push(request.method());
+  });
+  const { result: snapshot } = await api(page, '/api/bootstrap');
+  expect(snapshot.todos.find(item => item.id === todo.id)).toMatchObject({ title });
+  for (const item of snapshot.todos) {
+    expect(item).not.toHaveProperty('history');
+    expect(item).not.toHaveProperty('revisionHistory');
+  }
+  await page.evaluate(snapshot => { applyBootstrapSnapshot(snapshot); render(); }, snapshot);
+  await page.locator('#todoItems').getByRole('button', { name: 'Uredi opravilo: ' + title, exact: true }).click();
+  await expect(page.locator('#todoFormTask')).toHaveValue(title);
+  const audit = page.locator('#todoFormAudit');
+  const details = audit.locator('details');
+  const summary = details.locator('summary');
+  await expect(summary).toBeVisible();
+  await expect(details).toHaveJSProperty('open', false);
+  expect(requests).toEqual([]);
+
+  const response = page.waitForResponse(r => new URL(r.url()).pathname === historyUrl && r.request().method() === 'GET');
+  await summary.click();
+  expect((await response).status()).toBe(200);
+  const events = audit.locator('.todo-form-activity-events');
+  await expect(events).toBeVisible();
+  await expect(events).toContainText('spremenjeno opravilo');
+  await audit.locator('[data-todo-history-nav="-1"]').click();
+  await expect(details).toHaveJSProperty('open', true);
+  const preview = audit.locator('.todo-history-preview');
+  await expect(preview).toBeVisible();
+  await expect(preview).toContainText(todo.title);
+  await audit.locator('[data-todo-history-nav="1"]').click();
+  await expect(details).toHaveJSProperty('open', true);
+  await expect(preview).toHaveCount(0);
+  await expect(audit.locator('.todo-history-navigation')).toContainText('Trenutno stanje');
+  await expect(page.locator('#todoFormTask')).toHaveValue(title);
+  expect(requests).toEqual(['GET']);
+});
+
 test('undated board hides dated groups and their members without flattening undated groups', async ({ page }) => {
   await login(page);
   const todos = await seed(page);
@@ -198,6 +259,33 @@ test('chooser remembers five groups, keeps editor changes and lets the boss choo
   expect(snapshot.taskGroups.find(g => g.id === groups.at(-1)).eventIds).not.toContain(todos.Samostojno.assignmentGroupId);
 });
 
+test('moving an open shared task to a dated group keeps unsaved notes and hours on the new day', async ({ page }) => {
+  await login(page);
+  await seed(page);
+  const date = '2026-11-28', title = 'Skupna montaža';
+  const { result: group } = await api(page, '/api/task-groups', 'POST', { title: 'Termin montaže', date });
+  const created = await api(page, '/api/todos', 'POST', {
+    title, status: 'open', date: '2026-11-22', start: '08:30', end: '10:00', assigneeIds: ['bojan', 'ibro']
+  });
+  expect(created.status).toBe(200);
+  await reload(page);
+  await page.getByRole('button', { name: 'Uredi opravilo: ' + title, exact: true }).first().click();
+  await page.locator('#todoFormNotes').fill('Ne pozabi materiala');
+  await page.locator('#todoGroupEditorButton').click();
+  await page.locator('#todoGroupDropChoice').selectOption(group.id);
+  await page.locator('#todoGroupDropSave').click();
+  await expect(page.locator('#todoGroupDropDialog')).toBeHidden();
+  await expect(page.locator('#todoFormDate')).toHaveValue(date);
+  await expect(page.locator('#todoFormNotes')).toHaveValue('Ne pozabi materiala');
+  await page.locator('#saveTodoDialog').click();
+  await expect(page.locator('#todoDialog')).toBeHidden();
+  const saved = (await api(page, '/api/bootstrap')).result;
+  const copies = saved.todos.filter(todo => todo.title === title);
+  expect(copies).toHaveLength(2);
+  for (const copy of copies) expect(copy).toMatchObject({ date, endDate: date, start: '08:30', end: '10:00', notes: 'Ne pozabi materiala' });
+  expect(saved.taskGroups.find(g => g.id === group.id).eventIds).toEqual([copies[0].assignmentGroupId]);
+});
+
 test('add from an open group, verify inherited dates and detach by changing the date in the editor', async ({ page }) => {
   const date = '2026-11-25', next = '2026-11-26', separate = '2026-11-27';
   await login(page);
@@ -234,7 +322,7 @@ test('add from an open group, verify inherited dates and detach by changing the 
   await expect(day.locator('.month-group-members .day-todo-time-part')).toHaveCount(0);
   await groupEvent.click();
   await expect(page.locator('#todoFormDate')).toHaveValue(next);
-  expect((await api(page, '/api/todos/' + todos.Samostojno.id)).result.todo.date).toBe('');
+  expect(await effectiveDates(page, [todos.Samostojno, todos['Samo Ibro']])).toEqual([next, next]);
   await page.locator('#todoFormDate').fill(separate);
   await page.locator('#todoFormDate').dispatchEvent('change');
   await page.locator('#saveTodoDialog').click();
@@ -270,7 +358,8 @@ test('create a new event from an existing group and save membership in the same 
   await page.locator('#closeTaskGroup').click();
   const read = await api(page, '/api/todos');
   const event = read.result.todos.find(todo => todo.title === 'Novi član skupine');
-  expect(event.date).toBe(date);
+  await reload(page);
+  expect(await effectiveDates(page, [event])).toEqual([date]);
   const { result } = await api(page, '/api/task-groups/' + group.id);
   expect(result.group.eventIds).toEqual([event.assignmentGroupId]);
   expect(result.group.dateFollowerIds).toEqual([event.assignmentGroupId]);
@@ -280,6 +369,30 @@ test('create a new event from an existing group and save membership in the same 
   const missing = await api(page, '/api/todos', 'POST', { ...payload, clientMutationId: undefined, targetTaskGroupId: 'missing', title: 'Neveljavna skupina' });
   expect(missing.status).toBe(404);
   expect((await api(page, '/api/todos')).result.todos.some(todo => todo.title === 'Neveljavna skupina')).toBe(false);
+});
+
+test('save without closing uses the current group date even when another tab moved the group', async ({ page }) => {
+  await login(page);
+  const date = '2026-11-25', moved = '2026-11-26';
+  const { result } = await api(page, '/api/task-groups', 'POST', { title: 'Skupina na terenu', date });
+  const group = result.taskGroups.find(g => g.id === result.id);
+  await reload(page);
+  await page.evaluate(id => taskGroupUi.open(id), group.id);
+  await page.locator('#createTaskGroupTodo').click();
+  await page.locator('#todoFormTask').fill('Novi termin');
+  await page.locator('#todoFormAssignees input[value="bojan"]').check();
+  await expect(page.locator('#todoFormDate')).toHaveValue(date);
+  const update = await api(page, '/api/task-groups/' + group.id, 'PUT', { ...group, date: moved, endDate: moved });
+  expect(update.status).toBe(200);
+  await page.locator('#saveTodoWithoutClosing').click();
+  await expect(page.locator('#todoFormDate')).toHaveValue(moved);
+  await expect(page.locator('#todoFormEndDate')).toHaveValue(moved);
+  await expect(page.locator('#todoFormId')).not.toHaveValue('');
+  await page.locator('#todoFormNotes').fill('Dodatna opomba');
+  await page.locator('#saveTodoDialog').click();
+  await expect(page.locator('#todoDialog')).toBeHidden();
+  await expect.poll(async () => (await api(page, '/api/todos')).result.todos
+    .filter(t => t.title === 'Novi termin').map(t => [t.date, t.notes])).toEqual([[moved, 'Dodatna opomba']]);
 });
 
 test('mobile group member picker shows searchable event rows and confirms the selected task', async ({ page }, info) => {
@@ -397,19 +510,21 @@ test('search displays, sorts and filters group members by the same date as the e
     return task;
   };
   const inherited = await add('podedovan', group);
-  const independent = await add('lasten', group, ownDate);
+  const overridden = await add('prejšnji', group, ownDate);
+  const independent = await add('lasten', undatedGroup, ownDate);
   const undated = await add('nedatiran', undatedGroup);
   await reload(page);
   const panel = page.locator('#searchPanel');
   const search = page.locator('#clientSearch');
   const row = todo => panel.getByRole('button', { name: `Odpri opravilo: ${todo.title}`, exact: true });
   const dateLabel = todo => row(todo).locator('strong');
-  const memberResults = panel.locator(`[data-search-group-id="${group.id}"] .search-task-group-members .search-result-open`);
+  const memberResults = panel.locator(`[data-search-group-id="${undatedGroup.id}"] .search-task-group-members .search-result-open`);
   await search.fill('Termin QA');
   await expect(dateLabel(inherited)).toHaveText('4. 12. 2026');
+  await expect(dateLabel(overridden)).toHaveText('4. 12. 2026');
   await expect(dateLabel(independent)).toHaveText('26. 11. 2026');
   await expect(dateLabel(undated)).toHaveText('Brez datuma');
-  await expect(memberResults.first()).toHaveAttribute('aria-label', `Odpri opravilo: ${inherited.title}`);
+  await expect(memberResults.first()).toHaveAttribute('aria-label', `Odpri opravilo: ${independent.title}`);
   await row(inherited).click();
   await expect(page.locator('#todoFormDate')).toHaveValue(date);
   await page.locator('#closeTodoDialog').click();
@@ -417,6 +532,7 @@ test('search displays, sorts and filters group members by the same date as the e
   const hideDated = panel.getByRole('checkbox', { name: 'Skrij dogodke z datumom' });
   await hideDated.check();
   await expect(row(inherited)).toHaveCount(0);
+  await expect(row(overridden)).toHaveCount(0);
   await expect(row(independent)).toHaveCount(0);
   await expect(row(undated)).toBeVisible();
   await hideDated.uncheck();
@@ -425,11 +541,13 @@ test('search displays, sorts and filters group members by the same date as the e
   expect((await api(page, '/api/task-groups/' + group.id, 'PUT', { ...before, date: movedDate, endDate: movedDate })).status).toBe(200);
   await reload(page);
   await expect(dateLabel(inherited)).toHaveText('8. 12. 2026');
+  await expect(dateLabel(overridden)).toHaveText('8. 12. 2026');
   await expect(dateLabel(independent)).toHaveText('26. 11. 2026');
-  expect((await api(page, '/api/todos/' + inherited.id)).result.todo.date).toBe('');
+  await row(overridden).click();
+  await expect(page.locator('#todoFormDate')).toHaveValue(movedDate);
 });
 
-test('dated members of an undated group have their own month cards and stay grouped on the board', async ({ page }) => {
+test('dated members keep separate month cards until changing their dates is confirmed in the group editor', async ({ page }) => {
   const firstDate = '2026-11-20', secondDate = '2026-11-27';
   await login(page);
   const todos = await seed(page);
@@ -455,12 +573,65 @@ test('dated members of an undated group have their own month cards and stay grou
   for (const todo of members) await expect(boardGroup.getByText(todo.title, { exact: true })).toBeVisible();
   const savedGroup = (await api(page, '/api/task-groups/' + group.id)).result.group;
   expect(new Set(savedGroup.eventIds)).toEqual(new Set(members.map(todo => todo.assignmentGroupId)));
-  expect((await api(page, '/api/task-groups/' + group.id, 'PUT', { ...savedGroup, date: firstDate, endDate: firstDate })).status).toBe(200);
+  const warning = page.locator('#appConfirmDialog');
+  await assignGroupDate(page, group, firstDate);
+  await expect(warning).toBeVisible();
+  await expect(warning.locator('#appConfirmMessage')).toContainText(/datum/i);
+  await warning.locator('#appConfirmCancel').click();
+  await expect(warning).toBeHidden();
+  await expect(page.locator('#taskGroupDialog')).toBeVisible();
+  await expect(page.locator('#taskGroupDate')).toHaveValue(firstDate);
+  expect((await api(page, '/api/task-groups/' + group.id)).result.group).toEqual(savedGroup);
+  expect(await effectiveDates(page, members)).toEqual([firstDate, secondDate, '']);
+
+  await page.locator('#saveTaskGroup').click();
+  await expect(warning).toBeVisible();
+  await warning.locator('#appConfirmAccept').click();
+  await expect(page.locator('#taskGroupDialog')).toBeHidden();
   await reload(page);
+  expect(await effectiveDates(page, members)).toEqual([firstDate, firstDate, firstDate]);
   await openMonth();
   await expect(groupCard).toBeVisible();
   await expect(firstCard).toHaveCount(0);
   await expect(secondCard).toHaveCount(0);
+});
+
+test('assigning a matching group date needs no confirmation and clearing it preserves member dates', async ({ page }) => {
+  const date = '2026-11-20';
+  await login(page);
+  const todos = await seed(page);
+  const members = [todos['Samo Ibro'], todos.Samostojno];
+  const { result: group } = await api(page, '/api/task-groups', 'POST', { title: 'Brez spremembe dneva' });
+  for (const todo of members) expect((await move(page, todo.id, group.id)).status).toBe(200);
+  await reload(page);
+  await page.locator('#todoSortMode').selectOption('manual');
+  expect(await effectiveDates(page, members)).toEqual([date, '']);
+  await assignGroupDate(page, group, date);
+  await expect(page.locator('#taskGroupDialog')).toBeHidden();
+  await expect(page.locator('#appConfirmDialog')).toBeHidden();
+  await reload(page);
+  expect(await effectiveDates(page, members)).toEqual([date, date]);
+
+  await page.locator(`.task-group-card[data-task-group-id="${group.id}"] .task-group-edit`).click();
+  await page.locator('#clearTaskGroupDate').click();
+  await page.locator('#saveTaskGroup').click();
+  await expect(page.locator('#taskGroupDialog')).toBeHidden();
+  await reload(page);
+  const saved = (await api(page, '/api/task-groups/' + group.id)).result.group;
+  expect(saved.date).toBeFalsy();
+  expect(new Set(saved.eventIds)).toEqual(new Set(members.map(todo => todo.assignmentGroupId)));
+  expect(await effectiveDates(page, members)).toEqual([date, date]);
+
+  const body = page.locator(`.task-group-card[data-task-group-id="${group.id}"] .task-group-body`);
+  const member = body.getByRole('button', { name: 'Uredi opravilo: Samostojno', exact: true });
+  await member.click();
+  await page.locator('#todoFormDate').fill('2026-11-27');
+  await page.locator('#todoFormDate').dispatchEvent('change');
+  await page.locator('#saveTodoDialog').click();
+  await expect(page.locator('#todoDialog')).toBeHidden();
+  await reload(page);
+  await expect(member).toBeVisible();
+  expect(await effectiveDates(page, members)).toEqual([date, '2026-11-27']);
 });
 
 test('duplicate group names are rejected on creation, rename and atomic create-and-move', async ({ page }) => {
@@ -929,15 +1100,19 @@ test('shared group rights, stale moves, task completion, Google deep links and d
     await expect(worker.locator('#appConfirmDialog')).toBeHidden();
     expect((await api(page, groupUrl)).result.group.eventIds).toHaveLength(2);
     const openBefore = (await api(page, '/api/todos/' + todos['Samo Ibro'].id)).result.todo;
+    expect([openBefore.date, openBefore.endDate]).toEqual(['2026-11-21', '2026-11-23']);
     const done = await api(page, '/api/todos/' + openBefore.id, 'PUT', {
-      ...openBefore, status: 'execution', start: '10:00', end: '11:00', syncUser: 'ibro'
+      ...openBefore, status: 'execution', endDate: openBefore.date, start: '10:00', end: '11:00', syncUser: 'ibro'
     });
     expect(done.status, done.error).toBe(200);
     expect((await api(worker, groupUrl)).status).toBe(404);
     const current = (await api(page, groupUrl)).result.group;
     expect(current.eventIds).toEqual([todos['Samo Bojan'].assignmentGroupId]);
     expect((await api(page, groupUrl, 'DELETE', { revision: current.revision })).status).toBe(200);
-    expect((await api(page, '/api/todos/' + todos['Samo Bojan'].id)).status).toBe(200);
+    await reload(page);
+    expect(await effectiveDates(page, [todos['Samo Bojan']])).toEqual(['2026-11-21']);
+    const former = (await api(page, '/api/todos/' + todos['Samo Bojan'].id)).result.todo;
+    expect(former.endDate).toBe('2026-11-23');
     const journal = (await api(page, '/api/undo-journal')).result;
     const undo = journal.actions.find(item => item.canUndo);
     expect(undo.action).toContain('razpustil skupino');

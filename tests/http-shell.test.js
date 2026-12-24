@@ -114,7 +114,7 @@ test("opravilo sprejme do 40 prilog v obrazcu in na strežniku", async () => {
     readServerSource()
   ]);
   assert.match(html, /const maxTodoAttachments = appConfig\.uploads\.maxAttachments;/);
-  assert.match(html, /maxTodoAttachments - state\.todoDialogPhotos\.length/);
+  assert.match(html, /target\.limit - target\.photos\.length/);
   assert.match(server, /const MAX_TODO_ATTACHMENTS = 200;/);
   const attachments = await fs.readFile(path.join(__dirname, "..", "outputs", "attachment-model.js"), "utf8");
   assert.match(server, /require\("\.\/attachment-model"\)\.createAttachmentModel/);
@@ -144,32 +144,33 @@ test("front-end naročila in foto urejevalnik ohranita dogovorjeni mobilni prika
   assert.match(html, /id="photoEditorRotateLeft"/);
   assert.match(html, /id="photoEditorRotateRight"/);
   assert.match(html, /function rotatePhotoEditor\(direction\) \{/);
-  assert.match(html, /photoEditorHistoryPush\(\{ type: "rotate", beforeImage \}\)/);
-  assert.match(html, /\{ \.\.\.photo, data, thumbnailData: "", thumbnailUrl: "" \}/);
+  assert.match(html, /change\(sceneTools\.rotate\(editor\.scene, direction\)\)/);
+  assert.match(html, /data, imageEdit: scene, thumbnailData, thumbnailUrl: ""/);
   assert.match(html, /function attachmentLabel\(photo\) \{[\s\S]*?return "Fotografija";/);
-  assert.match(html, /\$\("photoEditorTitle"\)\.textContent = "Uredi fotografijo";/);
+  assert.match(html, /id="photoEditorTitle">Uredi fotografijo</);
   assert.doesNotMatch(html, /\$\("photoEditorTitle"\)\.textContent = `Uredi:/);
   assert.match(html, /photoEditorPendingActions/);
-  assert.match(html, /function confirmPhotoEditorPendingOperation\(\)/);
-  assert.match(html, /function cancelPhotoEditorPendingOperation\(\)/);
-  assert.match(html, /function beginPhotoEditorPinch\(editor, shell\)/);
-  assert.match(html, /function queuePhotoEditorPan\(editor, next\)/);
+  assert.match(html, /function confirmPending\(\)/);
+  assert.match(html, /function cancelPending\(\)/);
+  assert.match(html, /gesture = \{ mode: "pinch", \.\.\.pinch\(\) \}/);
+  assert.doesNotMatch(html, /id="photoEditorPan"/);
   assert.match(html, /function queueAttachmentPreviewGesture\(preview, next\)/);
   assert.match(html, /setAttachmentPreviewZoom\(preview\.zoom \* ratio, gesture\.lastCenter\)/);
-  assert.match(html, /setPhotoEditorZoom\(editor\.zoom \* ratio, previous\.lastCenter\)/);
+  assert.match(html, /zoom\(next\.span \/ g\.span, g\.center, next\.center\)/);
   assert.match(html, /lostpointercapture/);
   assert.doesNotMatch(html, /photoEditorCropActions|photoEditorApplyCrop|photoEditorCancelCrop/);
   assert.match(html, /todoFormFooterActions/);
   assert.match(html, /id="todoFormAttachmentMenu"/);
   assert.match(html, /id="todoFormAttachmentInput"/);
-  assert.match(html, /function uploadTodoImageFile\(file, onProgress = null, csrfRetried = false\)/);
-  assert.match(html, /request\.open\("POST", "\/api\/todos\/image", true\)/);
-  assert.match(html, /Predogled se prikaže takoj po strežniški obdelavi/);
+  assert.match(html, /function postUploadPart\(upload, path, start, end, onProgress/);
+  assert.match(html, /postUploadPart\(upload, upload\.path \|\| "\/api\/todos\/" \+ kind/);
+  assert.match(html, /URL\.createObjectURL\(file\)/);
+  assert.match(html, /retry-todo-form-photo/);
   assert.match(html, /attachmentThumbnailSource\(photo\)/);
   assert.match(html, /function scheduleTodoFormPhotoPreviews\(\)/);
   assert.match(html, /loading="lazy" decoding="async"/);
   assert.match(html, /function setTodoDialogOpening\(opening\)/);
-  assert.match(html, /\$\("todoDialog"\)\.showModal\(\);[\s\S]{0,700}setTodoDialogOpening\(true\);[\s\S]{0,700}await acquireTodoEditLockForDialog\(todo\.id\)/);
+  assert.match(html, /showEditorModal\(\$\("todoDialog"\), previous\);[\s\S]{0,700}setTodoDialogOpening\(true\);[\s\S]{0,700}await acquireTodoEditLockForDialog\(todo\.id\)/);
   assert.match(html, /id="todoFormCameraInput"[^>]*capture="environment"/);
   assert.match(html, /id="todoFormVideoInput"[^>]*accept="video\/\*"/);
   assert.match(html, /id="showTodoDriveLink"/);
@@ -257,13 +258,14 @@ test("oznaka spremembe je zasebna po prejemniku, vidna v vseh pogledih in nastan
   assert.match(html, /day-todo[\s\S]*?has-change-notice/);
   assert.match(html, /day-timeline-event[\s\S]*?has-change-notice/);
   const serviceWorker = await fs.readFile(path.join(__dirname, "..", "outputs", "service-worker.js"), "utf8");
-  assert.match(serviceWorker, /indus-ure-shell-v12/);
+  assert.match(serviceWorker, /indus-ure-shell-v13/);
 });
 
-test("prehod iz novega dogodka v vpis ur počaka na zaprtje modala", async () => {
+test("prehod iz novega dogodka v vpis ur ohrani odprt obrazec", async () => {
   const html = await readAppHtml();
-  assert.match(html, /\$\("todoCreationTabs"\)\.addEventListener\("click", async \(event\) => \{/);
-  assert.match(html, /\$\("todoDialog"\)\.close\(\);[\s\S]{0,600}await new Promise\(\(resolve\) => setTimeout\(resolve, 0\)\);[\s\S]{0,1000}openStandaloneHoursDialog/);
+  const tabs = html.slice(html.indexOf('function installTaskCreationBindings1()'), html.indexOf('function installTaskDialogBindings1()'));
+  assert.match(tabs, /draft\._skipPersistedDraft = true;[\s\S]*?openStandaloneHoursDialog/);
+  assert.doesNotMatch(tabs, /\$\("todoDialog"\)\.close\(\)/);
 });
 
 test("disketa shrani nov ali obstoječi vpis brez zapiranja modala", async () => {
@@ -272,7 +274,7 @@ test("disketa shrani nov ali obstoječi vpis brez zapiranja modala", async () =>
   assert.match(html, /async function saveTodoFromDialog\(\{ closeAfterSave = true, handover = false \} = \{\}\)/);
   assert.match(html, /async function keepTodoDialogOpenAfterSave\(data, todo, wasCreating\)/);
   assert.match(html, /submitTodoDialog\(\{ closeAfterSave: false \}\);/);
-  assert.match(html, /const backgroundSave = Boolean\(closeAfterSave && !state\.todoHoursSourceId && !targetTaskGroupId && \$\("todoDialog"\)\.open\);[\s\S]*?if \(closeAfterSave\) \{\s*if \(!backgroundSave\) \$\("todoDialog"\)\.close\(\);/);
+  assert.match(html, /const backgroundSave = Boolean\(closeAfterSave && !photosChanged && !state\.todoHoursSourceId && !targetTaskGroupId && \$\("todoDialog"\)\.open\);[\s\S]*?if \(closeAfterSave\) \{\s*if \(!backgroundSave\) \$\("todoDialog"\)\.close\(\);/);
 });
 
 test("ročni filter loči in omogoča razvrščanje nujnih opravil", async () => {
@@ -532,7 +534,7 @@ test("mese\u010dni in dnevni pogled ohranita berljivost nujnih in zaklju\u010den
   assert.match(html, /function syncClientBillSelection\(lines, selection\) \{[\s\S]*?const pending = lines\.filter\(\(line\) => !line\.clientBill\);[\s\S]*?state\.clientBillSelectedEventIds = new Set\(availableEventIds\);/);
   assert.doesNotMatch(html, /id="todoFormMaterialAmount"/);
   assert.doesNotMatch(html, /id="todoFormExternalDelivery"/);
-  assert.match(html, /id="todoFormEndDateField"[\s\S]*?endDateField\.classList\.toggle\('hidden', isMaterialEntry\)/);
+  assert.match(html, /id="todoFormEndDateField"[\s\S]*?endDateField\.classList\.toggle\('hidden', isTimeEntry \|\| isMaterialEntry\)/);
   assert.match(html, /day-todo-topline[\s\S]*?day-todo-settlements[\s\S]*?width: 15px;/);
   assert.doesNotMatch(html, /\.day-todo\.has-settlements \{ padding-bottom:/);
 });
@@ -855,17 +857,17 @@ test("lokalna testna instanca omogoča ločeno prijavo samo v testnem načinu", 
 
 test("lastnik vidi začasno video prilogo pred shranjevanjem, drugi uporabniki ne", async () => {
   const server = await readServerSource();
-  assert.match(server, /const pendingVisible = pendingAttachmentMap\(db\)\[attachmentId\]\?\.userId === user\.id;/);
-  assert.match(server, /return pendingVisible \|\| todoVisible \|\| advanceVisible;/);
+  assert.match(server, /pendingAttachmentMap\(db\)\[attachmentId\]\?\.some\(entry => entry\.userId === user\.id\)/);
+  assert.match(server, /return pendingVisible \|\| savedAttachmentVisible\(db, user, attachmentId, canManageTodo\);/);
 });
 
 test("zapiranje obstoječega opravila ne odstranjuje že shranjenih videov", async () => {
   const html = await readAppHtml();
   assert.match(html, /\{ \.\.\.data\.photo, temporaryUpload: true \}/);
-  assert.match(html, /function markTodoDialogAttachmentsSaved\(\)/);
-  assert.match(html, /if \(!photo\?\.temporaryUpload \|\| \(!isVideoAttachment\(photo\) && !isPdfAttachment\(photo\)\)/);
+  assert.match(html, /function markTodoDialogAttachmentsSaved\(photos = state\.todoDialogPhotos/);
+  assert.match(html, /if \(!\(photo\?\.uploadId \|\| photo\?\.temporaryUpload\)/);
   assert.match(html, /delete photo\.temporaryUpload;/);
-  assert.match(html, /data = await saveTodoToServer\(todo\);[\s\S]*?markTodoDialogAttachmentsSaved\(\);/);
+  assert.match(html, /data = await saveTodoToServer\(todo\);[\s\S]*?markTodoDialogAttachmentsSaved\(todo\.photos, data\.queued\);/);
 });
 
 test("completion request UI and authenticated link flow are present", async () => {
@@ -937,7 +939,7 @@ test("zagonska identiteta in imenik v PostgreSQL ostaneta ozka", async () => {
   assert.match(bootstrap, /await requireUserForLightweightSession\(req, res\)/);
   assert.equal((bootstrap.match(/readDbAsync\(/g) || []).length, 1);
   assert.match(bootstrap, /const initialOnly = url\.searchParams\.get\("initial"\) === "1";/);
-  assert.match(bootstrap, /DATABASE_URL && initialOnly\s*\? await getPgStore\(\)\.initialBootstrapSeed\(user\)\s*:\s*await readDbAsync\(\)/);
+  assert.match(bootstrap, /DATABASE_URL && initialOnly\s*\? await getPgStore\(\)\.initialBootstrapSeed\(user\)\s*:\s*DATABASE_URL \? normalizeDb\(await getPgStore\(\)\.load\(\{ forDisplayOnly: true \}\)\)\.db : await readDbAsync\(\)/);
   assert.match(bootstrap, /snapshot\.entries = visibleEntriesForUser\(db, user\)/);
   assert.match(bootstrap, /todos: visibleTodosForUser\(db, user\)/);
   assert.match(bootstrap, /snapshot\.payrolls = payrollForUser\(db, user\)/);
@@ -983,7 +985,7 @@ test("spletni zagon ne pokaže zastarele oznake spremembe iz lokalnega predpomni
   assert.match(cachedSnapshot, /state\.todos = \(snapshot\.todos \|\| \[\]\)\.map\(\(todo\) => \{/);
   assert.match(cachedSnapshot, /delete cached\.changeNotice;/);
   assert.match(cachedSnapshot, /delete cached\.changeNoticesByUser;/);
-  assert.match(worker, /const CACHE_NAME = "indus-ure-shell-v12";/);
+  assert.match(worker, /const CACHE_NAME = "indus-ure-shell-v13";/);
 });
 
 test("hitre bližnjice odprejo pravo formo in filter zaključenih opravil ostane ločen po uporabniku", async () => {
@@ -1032,7 +1034,7 @@ test("hitre PWA bližnjice imajo ločen manifest in ne naložijo celotne zgodovi
   assert.match(html, /body\.quick-create #app \{ display: none !important; \}/);
   assert.match(html, /const destination = current\.pathname \+ current\.search \+ current\.hash;/);
   assert.match(html, /window\.setTimeout\(\(\) => location\.replace\(destination\), 0\)/);
-  assert.match(worker, /if \(!url\.searchParams\.has\("quick"\)\)/);
+  assert.match(worker, /if \(!url\.searchParams\.has\("quick"\) &&/);
   assert.match(manifest, /"shortcuts"/);
   assert.match(manifest, /"url": "\/\?quick=task"/);
 });
@@ -1073,17 +1075,17 @@ test("nova forma samodejno obnovi osnutek po osvežitvi, X pa ga izrecno zavrže
   const html = await readAppHtml();
   assert.match(html, /const offlineTodoCreationDraftStore = "creationDrafts"/);
   assert.match(html, /const offlineTodoCreationDraftMaxAgeMs = 14 \* 24 \* 60 \* 60 \* 1000/);
-  assert.match(html, /function persistTodoCreationDraft\(\)/);
+  assert.match(html, /function persistTodoCreationDraft\(\{ closing = false \} = \{\}\)/);
   assert.match(html, /localStorage\.setItem\(record\.key, JSON\.stringify\(record\)\)/);
   assert.match(html, /document\.visibilityState === "hidden"\) persistTodoCreationDraft\(\)\.catch/);
   assert.match(html, /\$\("closeTodoDialog"\)\.addEventListener\("click", \(\) => \{[\s\S]*?if \(isNewTodoCreationDialog\(\)\) \{[\s\S]*?state\.todoCreationDraftCommitted = true;[\s\S]*?clearTodoCreationDraft\(\)\.catch\(\(\) => \{\}\);[\s\S]*?\$\("todoDialog"\)\.close\(\);/);
-  assert.match(html, /if \(keepAsDraft\) persistTodoCreationDraft\(\)\.catch/);
+  assert.match(html, /if \(keepAsDraft\) persistTodoCreationDraft\(\{ closing: true \}\)\.catch/);
   assert.match(html, /async function openRecoveredTodoCreationDraftAtStartup\(\)/);
   assert.match(html, /await openRecoveredTodoCreationDraftAtStartup\(\);/);
   assert.match(html, /const hasContent = isNew && todoCreationDraftHasContent\(todoCreationDraftFromForm\(\)\);/);
   assert.match(html, /if \(!isNew \|\| hasContent \|\| moduleValues\.todoDialogSaveInFlight\) \{[\s\S]*?event\.stopImmediatePropagation\(\);/);
   assert.match(html, /id="discardTodoCreationDraft"/);
-  assert.match(html, /await clearTodoCreationDraft\(\);\s*\$\("todoDialog"\)\.close\(\);/);
+  assert.match(html, /await clearTodoCreationDraft\(\);\s*if \(!\$\("todoDialog"\)\.open \|\| current !== taskDialogGeneration\) return;\s*discardTemporaryTodoAttachments\(\);/);
 });
 
 test("zgodovina opravila je šefovski pogled z navigacijo po dejanskih prejšnjih stanjih", async () => {
@@ -1121,7 +1123,7 @@ test("iskanje omogo\u010da skok do opravila z za\u010dasno poudaritvijo", async 
   const html = await readAppHtml();
   assert.match(html, /class="search-result-locate icon-btn"/);
   assert.match(html, /function revealTodoFromSearch\(todo\)/);
-  assert.match(html, /target\.scrollIntoView\(\{ behavior: matchMedia\("\(prefers-reduced-motion: reduce\)"\)\.matches \? "instant" : "smooth", block: "center", inline: "nearest" \}\)/);
+  assert.match(html, /target\.scrollIntoView\(\{ behavior: matchMedia\("\(prefers-reduced-motion: reduce\)"\)\.matches \? "instant" : "smooth", block: "center", inline: "center" \}\)/);
   assert.match(html, /target\.classList\.add\("search-result-highlight"\)/);
   assert.match(html, /@keyframes search-result-highlight/);
 });
@@ -1153,7 +1155,7 @@ test("calendar-only task controls are date-bound, unavailable for time entries, 
   assert.match(html, /if \(!canShowOnlyInCalendar\) calendarOnly\.checked = false;/);
   assert.match(html, /calendarOnly: Boolean\(!moduleValues\.timeEntryStatusIds\.has\(selectedStatus\) && !materialEntry && !noteEntry && \$\("todoFormDate"\)\.value && \$\("todoFormCalendarOnly"\)\.checked\)/);
   assert.match(html, /!todo\.calendarOnly && \(state\.todoSortMode === "imported" \? isImportedTodo\(todo\) : !isImportedTodo\(todo\)\)/);
-  assert.match(html, /function calendarTodos\(\{ includeArchived = false, workerIds = state\.calendarWorkerIds \} = \{\}\) \{[\s\S]*?!isImportedTodo\(todo\)/);
+  assert.match(html, /function calendarTodos\(\{ includeArchived = false, workerIds = state\.calendarWorkerIds, locateEventId = null \} = \{\}\) \{[\s\S]*?!isImportedTodo\(todo\)/);
 });
 
 test("vpis ur uporablja enak seznam izvornih statusov v brskalniku in strežniku", async () => {

@@ -17,7 +17,7 @@ function monthRows(db, user) {
     const id = groups.eventId(todo);
     if (!events.has(id)) {
       const { group, member } = memberships.get(id) || {};
-      events.set(id, { id, todo, copies: [], group, member, scope: group?.date ? group.id : "" });
+      events.set(id, { id, todo: groups.withGroupDate(todo, group), copies: [], group, member, scope: group?.date ? group.id : "" });
     }
     if (groups.maySeeTodo(todo, user)) byId.set(todo.id, events.get(id));
   }
@@ -67,8 +67,8 @@ function place(db, user, input, hooks) {
   const source = byId.get(sourceId), target = byId.get(targetId);
   const folder = targetGroupId && folders.get(targetGroupId);
   if (!source || (targetId && !target) || (targetGroupId && !groups.maySeeGroup(folder, user))) return denied;
-  if (source === target || (source.folder && folder)) return invalid;
-  const origin = source.folder ? source.todo : source.copies.find(todo => todo.id === sourceId);
+  if (source === target || (source.folder && (folder || !source.todo.date))) return invalid;
+  const origin = source.folder ? source.todo : groups.withGroupDate(source.copies.find(todo => todo.id === sourceId), source.group);
   if ((origin.date || "") !== sourceDate || (source.group?.id || "") !== fromGroupId
     || (input.baseUpdatedAt && input.baseUpdatedAt !== origin.updatedAt)
     || (input.revision && source.todo.revision !== input.revision)) return stale;
@@ -93,7 +93,9 @@ function place(db, user, input, hooks) {
   const ranked = visible.map(savedRank).filter(Boolean);
   if (ranked.some((rank, index) => index && rank < ranked[index - 1])) return stale;
   const changingGroup = source.scope !== targetGroupId;
-  const changeDate = !sameLane && sourceDate !== date;
+  const schedule = folder ? groups.withGroupDate(source.todo, folder.group) : { date, endDate: date };
+  const changeDate = !sameLane && (!groups.sameDates(origin, schedule)
+    || source.copies.some(copy => !groups.sameDates(copy, schedule)));
   if (!sameLane) {
     const error = hooks.validate(source, date);
     if (error) return error;
@@ -101,16 +103,16 @@ function place(db, user, input, hooks) {
   const result = arrange(destination, visible, source, target, placement === "after", Boolean(folder));
 
   // Apply only after all authorisation, lock and stale-view checks passed.
-  if (changeDate) hooks.reschedule(source, date);
+  if (changeDate) {
+    const result = hooks.reschedule(source, date, folder?.group);
+    if (result?.error) return result;
+  }
   if (changingGroup) {
     db.taskGroupMembers = (db.taskGroupMembers || []).filter(member => member.id !== source.id);
     if (folder) {
-      source.member = { id: source.id, groupId: targetGroupId, inheritDate: groups.sameDates(source.todo, folder.group) };
+      source.member = { id: source.id, groupId: targetGroupId };
       db.taskGroupMembers.push(source.member);
     }
-  } else if (source.member && !folder && changeDate) {
-    // An undated folder is organisational only; keep it on the board.
-    source.member.inheritDate = false;
   }
   result.forEach((row, i) => {
     if (folder) row.member.monthOrder = i + 1;

@@ -19,8 +19,9 @@ function createTimeEntryEditor({ $, state, parseBillingNumber, clearFormValidati
     }
 
     function roundTimeToQuarter(value, allowMidnight = false) {
+      if (value === "24:00" && allowMidnight) return value;
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return "";
       const minutes = dayTimelineMinutes(value);
-      if (minutes === null) return "";
       return dayTimelineTime(Math.min(allowMidnight ? 1440 : 23 * 60 + 45, Math.round(minutes / 15) * 15));
     }
 
@@ -159,6 +160,8 @@ function createTimeEntryEditor({ $, state, parseBillingNumber, clearFormValidati
         $(id).value = "";
         clearFormValidationError($("todoForm"), $(id));
       }
+      clearFormValidationError($("todoForm"), $("todoFormQuickTimeStart"));
+      clearFormValidationError($("todoForm"), $("todoFormQuickTimeEnd"));
       $("todoFormEnd").dataset.autoSuggested = "false";
       state.todoTimeShiftDuration = null;
       state.todoTimePickerMode = "hour";
@@ -183,6 +186,9 @@ function createTimeEntryEditor({ $, state, parseBillingNumber, clearFormValidati
       const nextMinute = minute === null ? fallback.minute : Math.max(0, Math.min(45, Number(minute)));
       input.value = `${String(nextHour).padStart(2, "0")}:${String(Math.round(nextMinute / 15) * 15).padStart(2, "0")}`;
       clearFormValidationError($("todoForm"), input);
+      // Changing the start also updates the end to keep the duration.
+      if (target === "start") clearFormValidationError($("todoForm"), $("todoFormQuickTimeStart"));
+      clearFormValidationError($("todoForm"), $("todoFormQuickTimeEnd"));
       normalizeTodoFormTimes();
       if (target === "start") {
         rememberTodoStartTime(input.value);

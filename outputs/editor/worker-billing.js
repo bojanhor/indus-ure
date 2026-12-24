@@ -6,6 +6,7 @@ function createWorkerBilling({
   activeWorker,
   activeWorkerId,
   api,
+  createLocalUuid,
   dateKey,
   duration,
   escapeHtml,
@@ -138,12 +139,16 @@ async function deleteDebtFromServer(id) {
       renderDebtDialog();
     }
 
+let paymentInFlight = false;
+let paymentAttempt = null;
 function openPaymentDialog() {
+      if (paymentInFlight) return showNotice("Počakaj na odgovor za prejšnje izplačilo.");
       const payroll = payrollForBilling(billingWorkerId(), billingRange());
       if (!payroll) return;
       const remaining = Number(payroll.remainingAmount ?? (Number(payroll.payoutAmount || payroll.totalAmount || 0) - Number(payroll.paidAmount || 0)));
       if (remaining <= 0.005) { showNotice("Ta obračun je že v celoti izplačan."); return; }
       $("paymentRemaining").textContent = `Preostanek za izplačilo: ${money(remaining)} EUR`;
+      $("paymentForm").dataset.payrollId = payroll.id;
       $("paymentAmount").value = "";
       $("paymentAmount").max = remaining.toFixed(2);
       $("paymentNote").value = "";
@@ -151,18 +156,41 @@ function openPaymentDialog() {
     }
 
 async function savePaymentFromDialog() {
-      if (!validateCalculations($("paymentForm"))) return;
+      const form = $("paymentForm");
+      if (paymentInFlight || !$("paymentDialog").open || !validateCalculations(form)) return;
       const payroll = payrollForBilling(billingWorkerId(), billingRange());
-      if (!payroll) return;
+      if (!payroll || payroll.id !== form.dataset.payrollId) return showFormValidationError(form, "Obračun se je spremenil. Ponovno odpri izplačilo.");
       const amount = Number(String($("paymentAmount").value || "").replace(",", "."));
+      const note = $("paymentNote").value.trim();
+      const retry = paymentAttempt?.payrollId === payroll.id && paymentAttempt.amount === amount && paymentAttempt.note === note;
       const remaining = Number(payroll.remainingAmount ?? (Number(payroll.payoutAmount || payroll.totalAmount || 0) - Number(payroll.paidAmount || 0)));
       if (!Number.isFinite(amount) || amount <= 0) return showFormValidationError($("paymentForm"), "Vpiši znesek za izplačilo.", $("paymentAmount"));
-      if (amount > remaining + 0.005) return showFormValidationError($("paymentForm"), `Znesek ne sme presegati preostanka (${money(remaining)} EUR).`, $("paymentAmount"));
-      const data = await api(`/api/payrolls/${encodeURIComponent(payroll.id)}/payments`, { method: "POST", body: JSON.stringify({ amount, note: $("paymentNote").value.trim() }) });
-      state.payrolls = data.payrolls || state.payrolls;
-      $("paymentDialog").close();
-      await loadAll();
+      if (!retry && amount > remaining + 0.005) return showFormValidationError(form, `Znesek ne sme presegati preostanka (${money(remaining)} EUR).`, $("paymentAmount"));
+      if (!retry) paymentAttempt = { payrollId: payroll.id, amount, note, clientMutationId: createLocalUuid() };
+      const submit = form.querySelector('button[type="submit"]');
+      paymentInFlight = submit.disabled = true;
+      submit.textContent = "Beležim …";
+      $("paymentAmount").readOnly = $("paymentNote").readOnly = true;
+      try {
+        const data = await api(`/api/payrolls/${encodeURIComponent(payroll.id)}/payments`, {
+          method: "POST", body: JSON.stringify({ amount, note, clientMutationId: paymentAttempt.clientMutationId })
+        });
+        state.payrolls = data.payrolls || state.payrolls;
+        paymentAttempt = null;
+        $("paymentDialog").close();
+      } catch (error) {
+        const message = error.status && error.status < 500 ? error.message
+          : "Odgovora o izplačilu ni bilo. Ponovi z istimi podatki – izplačilo se ne bo podvojilo.";
+        if ($("paymentDialog").open) showFormValidationError(form, message, $("paymentAmount"));
+        else showNotice(message);
+        return;
+      } finally {
+        paymentInFlight = submit.disabled = false;
+        submit.textContent = "Zabeleži izplačilo";
+        $("paymentAmount").readOnly = $("paymentNote").readOnly = false;
+      }
       renderBillingView();
+      await loadAll().catch(() => showNotice("Izplačilo je shranjeno. Osvežitev drugih podatkov ni uspela."));
     }
 
 function advanceProjectOptions() {
@@ -888,6 +916,24 @@ async function discardStaleBillingDraft(payroll) {
       renderBillingView();
     }
 
+function renderPayrollPayments(payroll, admin) {
+      const container = $("billingPayments");
+      const entries = PayrollFinance.payments(payroll);
+      container.replaceChildren();
+      if (!entries.length) return;
+      const rows = entries.map(payment => {
+        const date = payment.date
+          ? `<time class="billing-financial-date" datetime="${escapeHtml(payment.date)}">${escapeHtml(formatDate(payment.date))}</time>`
+          : "<span>Brez datuma</span>";
+        const remove = admin && payment.id
+          ? `<button class="danger billing-financial-delete delete-billing-payment" type="button" data-payroll-id="${escapeHtml(payroll.id)}" data-payment-id="${escapeHtml(payment.id)}">Izbriši</button>` : "";
+        return `<div class="billing-financial-row payment">${date}<span>${escapeHtml(payment.note || "Izplačano")}</span><strong>${money(payment.amount)} EUR</strong>${remove}</div>`;
+      });
+      container.innerHTML = `<h3>Izplačila</h3><div class="billing-day billing-financial-only">${rows.join("")}</div>`;
+      container.querySelectorAll(".delete-billing-payment").forEach(button => button.addEventListener("click", () =>
+        deletePayrollPaymentFromBilling(button.dataset.payrollId, button.dataset.paymentId).catch(error => showNotice(error.message))));
+    }
+
 function renderBillingView() {
       const admin = isAdminView();
       const workerId = billingWorkerId();
@@ -931,11 +977,11 @@ function renderBillingView() {
       const useSnapshot = Boolean(payroll && ["archiving", "confirmed", "paid"].includes(payroll.status));
       const lines = useSnapshot ? payroll.lines : billingLiveLines(workerId, range);
       const baseTotals = useSnapshot ? { minutes: Number(payroll.minutes || 0), hours: Number(payroll.hours || 0), km: Number(payroll.km || 0), workAmount: Number(payroll.workAmount || 0), kmAmount: Number(payroll.kmAmount || 0), totalAmount: Number(payroll.totalAmount || 0) } : billingLineTotals(lines);
-      const advances = useSnapshot ? (payroll.advanceIds || []).map((id) => (state.advances || []).find((item) => item.id === id)).filter(Boolean) : billingAdvances(workerId, range);
+      const advances = useSnapshot ? PayrollFinance.category(payroll, "advance", state.advances) : billingAdvances(workerId, range);
       const advanceAmount = useSnapshot ? Number(payroll.advanceAmount || 0) : Number(advances.reduce((sum, item) => sum + Number(item.amount || 0), 0).toFixed(2));
-      const clientReceipts = useSnapshot ? (payroll.clientReceiptIds || []).map((id) => (state.debts || []).find((item) => item.id === id)).filter(Boolean) : billingClientReceipts(workerId, range);
+      const clientReceipts = useSnapshot ? PayrollFinance.category(payroll, "clientReceipt", state.debts) : billingClientReceipts(workerId, range);
       const clientReceiptAmount = useSnapshot ? Number(payroll.clientReceiptAmount || 0) : Number(clientReceipts.reduce((sum, item) => sum + Number(item.amount || 0), 0).toFixed(2));
-      const purchases = useSnapshot ? (payroll.personalPurchaseIds || []).map((id) => (state.personalPurchases || []).find((item) => item.id === id)).filter(Boolean) : billingPersonalPurchases(workerId, range);
+      const purchases = useSnapshot ? PayrollFinance.category(payroll, "personalPurchase", state.personalPurchases) : billingPersonalPurchases(workerId, range);
       const personalPurchaseAmount = useSnapshot ? Number(payroll.personalPurchaseAmount || 0) : Number(purchases.reduce((sum, item) => sum + Number(item.amount || 0), 0).toFixed(2));
       const calculatedPayout = Number((baseTotals.totalAmount + advanceAmount + clientReceiptAmount - personalPurchaseAmount).toFixed(2));
       const payoutAmount = useSnapshot ? Number(payroll.payoutAmount ?? calculatedPayout) : calculatedPayout;
@@ -968,7 +1014,7 @@ function renderBillingView() {
         { label: "Za izpla\u010dilo", value: `${money(remainingAmount)} EUR`, payout: true }
       ];
       $("billingSummary").innerHTML = summaryRows.map((row) => `<div class="billing-summary-row${row.emphasis ? " is-emphasis" : ""}${row.payout ? " is-payout" : ""}"><span class="billing-summary-label">${escapeHtml(row.label)}</span><span class="billing-summary-formula">${escapeHtml(row.formula || "")}</span><strong class="billing-summary-value">${escapeHtml(row.value)}</strong></div>`).join("");
-      $("billingPayments").replaceChildren();
+      renderPayrollPayments(payroll, admin);
       const readyForConfirmation = !payroll || ["draft", "archiving"].includes(payroll.status);
       const periodEnded = payrollPeriodEnded(range);
       const confirmButton = $("billingConfirm"); const showConfirmation = admin && readyForConfirmation && Boolean(lines.length);
@@ -984,32 +1030,25 @@ function renderBillingView() {
 
       const list = $("billingDayList");
       const activities = billingDisplayActivities(workerId, range, lines);
-      const paymentItems = (payroll?.payments || []).map((payment) => ({
-        ...payment,
-        date: /^\d{4}-\d{2}-\d{2}/.test(String(payment.createdAt || "")) ? String(payment.createdAt).slice(0, 10) : ""
-      })).filter((payment) => payment.date >= range.from && payment.date <= range.to);
       const dayRows = new Map();
       const ensureDay = (date) => {
-        if (!dayRows.has(date)) dayRows.set(date, { work: [], advances: [], clientReceipts: [], purchases: [], payments: [] });
+        if (!dayRows.has(date)) dayRows.set(date, { work: [], advances: [], clientReceipts: [], purchases: [] });
         return dayRows.get(date);
       };
       activities.forEach((activity) => ensureDay(activity.date).work.push(activity));
       advances.forEach((advance) => ensureDay(advance.date).advances.push(advance));
       clientReceipts.forEach((receipt) => ensureDay(receipt.date).clientReceipts.push(receipt));
       purchases.forEach((purchase) => ensureDay(purchase.date).purchases.push(purchase));
-      paymentItems.forEach((payment) => ensureDay(payment.date).payments.push(payment));
-      const isBoss = state.user?.role === "boss";
-      if (!dayRows.size) list.innerHTML = `<div class="billing-empty">V tem obdobju ni zaključenih ur, založitev, prejetih sredstev, osebnih nakupov ali izplačil.</div>`;
+      if (!dayRows.size) list.innerHTML = `<div class="billing-empty">V tem obdobju ni zaključenih ur, založitev, prejetih sredstev ali osebnih nakupov.</div>`;
       else {
         list.innerHTML = [...dayRows.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([date, items]) => {
           const day = billingLineTotals(items.work);
           const hasGap = items.work.some((row, index) => index > 0 && billingGapMinutes(items.work[index - 1], row) > 0);
-          const financialDate = `<time class="billing-financial-date" datetime="${escapeHtml(date)}">${escapeHtml(formatDate(date))}</time>`;
+          const financialDate = !date ? "<strong>Skupaj</strong>" : `<time class="billing-financial-date" datetime="${escapeHtml(date)}">${escapeHtml(formatDate(date))}</time>`;
           const financialRows = [
-            ...items.advances.map((advance) => `<div class="billing-financial-row advance">${financialDate}<span>Založeno${advance.reason ? ` · ${escapeHtml(advance.reason)}` : ""}</span><strong>${money(advance.amount)} EUR</strong>${financialEntryActions(advance, "advance")}</div>`),
+            ...items.advances.map((advance) => `<div class="billing-financial-row advance">${financialDate}<span>Založeno${advance.reason ? ` · ${escapeHtml(advance.reason)}` : ""}</span><strong>${money(advance.amount)} EUR</strong>${advance.aggregate ? "" : financialEntryActions(advance, "advance")}</div>`),
             ...items.clientReceipts.map((receipt) => `<div class="billing-financial-row receipt">${financialDate}<span>Prejeta sredstva${receipt.reason ? ` · ${escapeHtml(receipt.reason)}` : ""}</span><strong>+${money(receipt.amount)} EUR</strong></div>`),
-            ...items.purchases.map((purchase) => `<div class="billing-financial-row purchase">${financialDate}<span>Osebni nakup${purchase.reason ? ` · ${escapeHtml(purchase.reason)}` : ""}</span><strong>-${money(purchase.amount)} EUR</strong>${financialEntryActions(purchase, "purchase")}</div>`),
-            ...items.payments.map((payment) => `<div class="billing-financial-row payment">${financialDate}<span>Izplačano${payment.note ? ` · ${escapeHtml(payment.note)}` : ""}</span><strong>${money(payment.amount)} EUR</strong>${isBoss ? `<button class="danger billing-financial-delete delete-billing-payment" type="button" data-payroll-id="${escapeHtml(payroll.id)}" data-payment-id="${escapeHtml(payment.id)}">Izbriši</button>` : ""}</div>`)
+            ...items.purchases.map((purchase) => `<div class="billing-financial-row purchase">${financialDate}<span>Osebni nakup${purchase.reason ? ` · ${escapeHtml(purchase.reason)}` : ""}</span><strong>-${money(purchase.amount)} EUR</strong>${purchase.aggregate ? "" : financialEntryActions(purchase, "purchase")}</div>`)
           ].join("");
           if (!items.work.length) return `<div class="billing-day billing-financial-only">${financialRows}</div>`;
           const dayBreakdown = billingDayBreakdownMarkup(items.work, day);
@@ -1026,7 +1065,6 @@ function renderBillingView() {
         }));
         list.querySelectorAll(".delete-billing-advance").forEach((button) => button.addEventListener("click", () => deleteAdvanceFromBilling(button.dataset.entryId).catch((error) => showNotice(error.message))));
         list.querySelectorAll(".delete-billing-purchase").forEach((button) => button.addEventListener("click", () => deletePersonalPurchaseFromBilling(button.dataset.entryId).catch((error) => showNotice(error.message))));
-        list.querySelectorAll(".delete-billing-payment").forEach((button) => button.addEventListener("click", () => deletePayrollPaymentFromBilling(button.dataset.payrollId, button.dataset.paymentId).catch((error) => showNotice(error.message))));
       }
       renderBillingExplorer();
     }

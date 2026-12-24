@@ -85,9 +85,9 @@ function createTaskGroupUi() {
       hasUrgentMember: visibleMembers.some(todo => todo.urgent && calendarWorkerMatchesIds(todo, workerIds))
     };
   }
-  function calendarCards(workerIds) {
+  function calendarCards(workerIds, locateGroupId = null) {
     return groups().filter(group => group.date && inContext(group))
-      .map(group => card(group, workerIds)).filter(item => calendarWorkerMatchesIds(item, workerIds));
+      .map(group => card(group, workerIds)).filter(item => calendarWorkerMatchesIds(item, workerIds) || item.groupId === locateGroupId);
   }
   function collapseKey() { return `indus-ure:task-groups:${state.user?.id}:${state.workContext}`; }
   function collapsed() {
@@ -115,23 +115,6 @@ function createTaskGroupUi() {
     requestAnimationFrame(() => {
       const head = document.querySelector(`#todoItems .task-group-card[data-task-group-id="${CSS.escape(id)}"] .task-group-head`);
       if (head) focusTodoSearchResult(head, head.querySelector(".task-group-toggle"));
-    });
-  }
-  function revealInMonth(group) {
-    const calendar = $("calendar");
-    if (!calendar.querySelector(`.day[data-date="${CSS.escape(group.date)}"]`)) {
-      state.current = parseDate(group.date);
-      state.calendarBrowseMonth = true;
-      renderMonth();
-    }
-    requestAnimationFrame(() => {
-      if (state.view !== "calendar") return;
-      const card = calendar.querySelector(`[data-calendar-group-id="${CSS.escape(group.id)}"]`);
-      if (!card) return;
-      card.classList.add("search-result-highlight");
-      card.scrollIntoView({ block: "nearest", inline: "nearest" });
-      card.focus({ preventScroll: true });
-      setTimeout(() => card.classList.remove("search-result-highlight"), 3400);
     });
   }
   function header(item, children) {
@@ -175,11 +158,11 @@ function createTaskGroupUi() {
   function calendarProjection(todo, followers = null) {
     if (!TaskGroups.active(todo)) return todo;
     const id = todoEventId(todo);
-    const group = followers ? followers.get(id) : groups().find(group => group.dateFollowerIds?.includes(id));
+    const group = followers ? followers.get(id) : groups().find(group => group.date && group.eventIds.includes(id));
     return TaskGroups.withGroupDate(todo, group);
   }
   function projectCalendarTodos(todos) {
-    const followers = new Map(groups().flatMap(group => (group.dateFollowerIds || []).map(id => [id, group])));
+    const followers = new Map(groups().filter(group => group.date).flatMap(group => group.eventIds.map(id => [id, group])));
     return todos.map(todo => calendarProjection(todo, followers));
   }
   function sortedMembers(todos) {
@@ -222,7 +205,8 @@ function createTaskGroupUi() {
       // Continuations without a label only show the toggle while open.
       toggle.hidden = !showToggle && !expanded;
       if (!expanded || panel.childNodes.length) return;
-      const visible = sortedMembers(uniqueTodosByEventId(members(group).filter(item => calendarWorkerMatchesIds(item, state.calendarWorkerIds))));
+      const visible = sortedMembers(uniqueTodosByEventId(members(group).filter(item =>
+        calendarWorkerMatchesIds(item, state.calendarWorkerIds) || todoEventId(item) === todo._locateMemberId)));
       const positions = new Map((group.monthOrderIds || []).map((id, i) => [id, i + 1]));
       visible.sort((a, b) => (positions.get(todoEventId(a)) || 0) - (positions.get(todoEventId(b)) || 0));
       for (const item of visible) {
@@ -274,7 +258,7 @@ function createTaskGroupUi() {
     if (!dayReturn) return;
     const snapshot = dayReturn;
     dayReturn = null;
-    void waitForModalHistoryTraversal().then(() => openDayTimeline(snapshot.date, { viewSnapshot: snapshot }));
+    openDayTimeline(snapshot.date, { viewSnapshot: snapshot, previous: dialog });
   }
   function fillOwners(select) {
     const people = [...new Map([...(state.users || []), state.user].filter(user => user?.id && user.active !== false)
@@ -282,7 +266,7 @@ function createTaskGroupUi() {
     select.replaceChildren(...people.map(user => new Option(user.name, user.id)));
     select.value = state.user?.id || "";
   }
-  async function open(id = "", { monthDate = "" } = {}) {
+  async function open(id = "", { monthDate = "", previous = null } = {}) {
     if (saving) return;
     const group = groups().find(group => group.id === id);
     if (id && (!group || !inContext(group))) throw Error("Skupina ni na voljo.");
@@ -291,7 +275,7 @@ function createTaskGroupUi() {
       const scroll = $("dayTimelineScroll");
       dayReturn = { date: state.dayTimelineDate, includeArchived: state.dayTimelineIncludeArchived, workerFilter: state.dayTimelineWorkerFilter,
         minuteHeight: state.dayTimelineMinuteHeight, scrollTop: scroll.scrollTop, scrollLeft: scroll.scrollLeft };
-      await closeModalBeforeTransition($("dayTimelineDialog"));
+      previous = $("dayTimelineDialog");
     }
     editing = group || null;
     monthCreation = !group && isDateKey(monthDate);
@@ -309,7 +293,12 @@ function createTaskGroupUi() {
     if (monthCreation) dateFrom.value = dateTo.value = monthDate;
     form.elements.urgent.checked = Boolean(group?.urgent);
     syncSchedule({ resetPicker: true });
-    if (!dialog.open) dialog.showModal();
+    showEditorModal(dialog, previous);
+  }
+  function applyGroupChange(data, mutation) {
+    if (!isCurrentTodoRevision(mutation)) return;
+    state.taskGroups = data.taskGroups;
+    if (Array.isArray(data.todos)) state.todos = data.todos;
   }
   async function change(method, values = {}) {
     if (saving) return;
@@ -318,15 +307,33 @@ function createTaskGroupUi() {
     $("saveTaskGroup").disabled = $("deleteTaskGroup").disabled = true;
     const mutation = beginTodoMutation();
     try {
-      const data = await api("/api/task-groups" + (editing ? "/" + encodeURIComponent(editing.id) : ""), {
-        method, body: JSON.stringify({ ...values, revision: editing?.revision })
-      });
-      if (isCurrentTodoRevision(mutation)) state.taskGroups = data.taskGroups;
-      if (dialog.open) await closeModalBeforeTransition(dialog);
+      const current = editing;
+      const path = "/api/task-groups" + (current ? "/" + encodeURIComponent(current.id) : "");
+      const request = { ...values, revision: current?.revision };
+      let data;
+      for (;;) {
+        try {
+          data = await api(path, { method, body: JSON.stringify(request) });
+          break;
+        } catch (error) {
+          if (method !== "PUT" || error.code !== "group_date_confirmation" || !error.dateConfirmation) throw error;
+          if (!dialog.open || editing !== current) return;
+          const range = values.endDate && values.endDate !== values.date
+            ? formatDate(values.date) + " – " + formatDate(values.endDate) : formatDate(values.date);
+          const confirmed = await showAppConfirm(error.message, {
+            title: "Nastavim datum skupine: " + range + "?", confirmLabel: "Prepiši datume"
+          });
+          if (!confirmed || !dialog.open || editing !== current) return;
+          request.dateConfirmation = error.dateConfirmation;
+        }
+      }
+      applyGroupChange(data, mutation);
+      if (dialog.open && dayReturn) restoreDay();
+      else if (dialog.open) await closeModalBeforeTransition(dialog);
       render(); saveOfflineSnapshotSoon();
       if (method === "POST" && data.id) {
         const created = data.taskGroups?.find(group => group.id === data.id);
-        if (monthCreation && state.view === "calendar" && created?.date) revealInMonth(created);
+        if (monthCreation && state.view === "calendar" && created?.date) revealMonthSearchResult(created.date, created.id);
         else reveal(data.id);
       }
     } finally {
@@ -339,8 +346,7 @@ function createTaskGroupUi() {
   $("todoCreationGroup").onclick = () => run(async () => {
     const monthDate = $("todoCreationTabs").dataset.monthGroupDate;
     if (!isDateKey(monthDate) || !$("todoDialog").open || $("todoCreationGroup").hidden) return;
-    await closeModalBeforeTransition($("todoDialog"));
-    await open("", { monthDate });
+    await open("", { monthDate, previous: $("todoDialog") });
   });
   $("addTaskGroupMember").onclick = () => {
     const group = groups().find(item => item.id === editing?.id);
@@ -354,7 +360,7 @@ function createTaskGroupUi() {
       _createGroupId: group.id, _createGroupTitle: group.title, date: group.date, endDate: group.endDate
     });
   });
-  $("closeTaskGroup").onclick = () => dialog.close();
+  $("closeTaskGroup").onclick = () => dayReturn ? restoreDay() : dialog.close();
   $("deleteTaskGroup").onclick = () => run(async () => {
     const group = editing;
     if (!group || saving || $("deleteTaskGroup").disabled) return;
@@ -395,7 +401,7 @@ function createTaskGroupUi() {
       const data = await api("/api/task-groups/" + encodeURIComponent(todo.groupId), {
         method: "PUT", body: JSON.stringify({ ...todo, date: startDate, endDate })
       });
-      if (isCurrentTodoRevision(mutation)) state.taskGroups = data.taskGroups;
+      applyGroupChange(data, mutation);
       render(); saveOfflineSnapshotSoon();
     } finally { finishTodoMutation(); }
   }

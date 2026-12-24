@@ -1052,7 +1052,10 @@
     .billing-day-list { display: grid; gap: 9px; }
     .billing-explorer { display: grid; gap: 7px; margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }
     .billing-payments { display: grid; gap: 6px; }
-    .billing-payment-row { display: flex; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #f8fbf8; font-size: 13px; }
+    .billing-payments:empty { display: none; }
+    .billing-payments h3 { margin: 0; font-size: 14px; }
+    .billing-payments .payment > span { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .billing-payments .payment strong { white-space: nowrap; font-variant-numeric: tabular-nums; }
     .billing-explorer-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; text-align: left; align-items: center; padding: 10px; border: 1px solid var(--line); border-radius: 9px; background: #f8fbf8; color: var(--ink); }
     .billing-explorer-row span:last-child { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
     .billing-day { overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); }
@@ -2372,6 +2375,10 @@
       white-space: nowrap;
     }
 
+    .todo-form-attachment-preview:disabled { cursor: default; opacity: 1; }
+    .todo-form-photo-feedback { min-width: 0; overflow-wrap: anywhere; }
+    .todo-form-photo-feedback:empty, .todo-form-photo-actions:empty { display: none; }
+
     .todo-form-attachment-thumb {
       width: 54px;
       height: 42px;
@@ -2419,7 +2426,9 @@
       object-fit: cover;
     }
 
-    #todoFormPhotoList .todo-form-attachment-thumb {
+    .capture-again { justify-self: start; }
+    .capture-again[hidden] { display: none; }
+    :is(#todoFormPhotoList, #advancePhotoList) .todo-form-attachment-thumb {
       width: 180px;
       height: 135px;
       flex-basis: 180px;
@@ -2440,8 +2449,7 @@
 
     .todo-form-video-progress {
       display: grid;
-      min-width: min(270px, 100%);
-      flex: 1 1 220px;
+      min-width: 0;
       gap: 4px;
       align-content: center;
       color: var(--muted);
@@ -2456,7 +2464,9 @@
     }
 
     .todo-form-video-error {
-      color: var(--danger);
+      color: #8c1e1e;
+      font-size: 13px;
+      font-weight: 700;
     }
 
 
@@ -3222,6 +3232,12 @@
       line-height: 1;
     }
     .quick-add-hours { font-size: 17px; }
+    .quick-add[aria-busy="true"] { font-size: 0; cursor: progress; }
+    .quick-add[aria-busy="true"]::after {
+      content: ""; display: block; width: 12px; height: 12px; margin: auto;
+      border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+      animation: boot-spin .7s linear infinite;
+    }
 
     .billed { background: var(--green); }
     .warranty { background: var(--red); }
@@ -3630,7 +3646,7 @@
 
     .search-result-locate svg { width: 19px; height: 19px; }
 
-    #calendar [data-calendar-group-id].search-result-highlight,
+    #calendar .search-result-highlight,
     .todo-item.search-result-highlight {
       position: relative;
       z-index: 2;
@@ -3642,7 +3658,7 @@
       14%, 58% { box-shadow: 0 0 0 4px rgba(22, 123, 150, 0.72), 0 0 0 9px rgba(22, 123, 150, 0.17); }
     }
     @media (prefers-reduced-motion: reduce) {
-      #calendar [data-calendar-group-id].search-result-highlight,
+      #calendar .search-result-highlight,
       .todo-item.search-result-highlight { animation: none; outline: 3px solid var(--accent); outline-offset: 2px; }
     }
 
@@ -4467,12 +4483,42 @@
     #attachmentPreviewDialog {
       width: min(1100px, calc(100vw - 20px));
       max-height: calc(100vh - 20px);
+      max-height: calc(100dvh - 20px);
     }
+
+    #attachmentPreviewDialog > form {
+      display: flex;
+      flex-direction: column;
+      max-height: inherit;
+    }
+
+    .attachment-preview-caption {
+      display: grid;
+      gap: 5px;
+      padding: 10px 12px;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .attachment-preview-caption[hidden], #attachmentPreviewEdit[hidden] { display: none; }
+    #attachmentPreviewComment {
+      width: 100%;
+      min-width: 0;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--panel);
+      color: var(--ink);
+      font-size: 16px;
+      font-weight: 400;
+      line-height: 1.35;
+      resize: none;
+    }
+    #attachmentPreviewComment:read-only { border: 0; padding: 0; }
 
     .attachment-preview-body {
       display: block;
-      min-height: 180px;
-      max-height: calc(100vh - 170px);
+      min-height: min(180px, 25dvh);
       overflow: auto;
       padding: 10px;
       background: #11181c;
@@ -4497,8 +4543,7 @@
 
 
 
-    .attachment-preview-toolbar,
-    .photo-editor-toolbar {
+    .attachment-preview-toolbar {
       display: flex;
       align-items: center;
       gap: 10px;
@@ -4540,151 +4585,14 @@
       text-align: center;
     }
 
-    .photo-editor-toolbar {
-      display: flex;
-      align-items: center;
-      gap: 7px;
-      flex-wrap: wrap;
-      min-width: 0;
-      max-width: 100%;
-      overflow-x: hidden;
-      padding: 9px 12px;
-      background: #f8fbf8;
+    @media (max-width: 600px) {
+      #attachmentPreviewDialog .modal-head { padding: 8px 12px; }
+      .attachment-preview-toolbar { padding: 7px 10px; gap: 6px; justify-content: space-between; }
+      .attachment-preview-toolbar .gesture-hint { display: none; }
+      .attachment-preview-navigation { margin-left: 0; }
+      .attachment-preview-nav-button { min-width: 40px; min-height: 40px; }
     }
 
-    .photo-editor-main-tools {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      flex: 0 1 auto;
-      min-width: 0;
-    }
-
-    .photo-editor-tool,
-    .photo-editor-tool.secondary {
-      width: 38px;
-      min-width: 38px;
-      height: 38px;
-      min-height: 38px;
-      display: inline-grid;
-      place-items: center;
-      padding: 0;
-      border: 1px solid #cadad3;
-      border-radius: 8px;
-      background: #fff;
-      color: #203035;
-      font-size: 20px;
-      font-weight: 850;
-      line-height: 1;
-    }
-
-    .photo-editor-tool:hover,
-    .photo-editor-tool:focus-visible,
-    .photo-editor-tool.is-active {
-      border-color: var(--accent);
-      background: #e5f4f2;
-      color: #0b627a;
-      outline: none;
-    }
-
-    .photo-editor-tool.danger:hover,
-    .photo-editor-tool.danger:focus-visible { background: #fff1f1; color: #9f3636; }
-
-    .photo-editor-tool.primary {
-      border-color: var(--accent);
-      background: var(--accent);
-      color: #fff;
-    }
-
-    .photo-editor-tool.primary:hover,
-    .photo-editor-tool.primary:focus-visible { background: #126b83; color: #fff; }
-    .photo-editor-color-control {
-      width: 38px;
-      height: 38px;
-      overflow: hidden;
-      border: 1px solid #cadad3;
-      border-radius: 8px;
-      background: #fff;
-      cursor: pointer;
-    }
-
-    .photo-editor-color-control input {
-      display: block;
-      width: 48px;
-      height: 48px;
-      margin: -5px;
-      padding: 0;
-      border: 0;
-      cursor: pointer;
-    }
-
-    .photo-editor-size-control {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      min-width: 180px;
-      height: 38px;
-      padding: 0 8px;
-      border: 1px solid #cadad3;
-      border-radius: 8px;
-      background: #fff;
-      color: var(--muted);
-    }
-
-    .photo-editor-size-control svg { width: 16px; height: 16px; fill: currentColor; }
-    .photo-editor-size-control input { min-width: 110px; width: 150px; flex: 1 1 150px; }
-
-    .photo-editor-text-editor {
-      flex: 1 1 320px;
-      display: flex;
-      align-items: center;
-      gap: 7px;
-      min-width: min(100%, 300px);
-      padding: 7px;
-      border: 1px solid #cadad3;
-      border-radius: 9px;
-      background: #fff;
-    }
-
-    .photo-editor-text-editor[hidden] { display: none; }
-
-    .photo-editor-text-entry { flex: 1 1 160px; min-width: 0; }
-    .photo-editor-text-entry input, .photo-editor-text-entry textarea { width: 100%; min-width: 0; font-size: 16px; }
-    .photo-editor-text-entry textarea { min-height: 60px; max-height: 110px; resize: vertical; }
-    .photo-editor-text-hint { flex-basis: 100%; font-size: 12px; color: var(--muted); }
-    #photoEditorFinishText { width: auto; padding-inline: 10px; }
-    #photoEditorDialog.is-text-active .photo-editor-size-control { display: none; }
-    #photoEditorDialog.is-text-active .photo-editor-main-tools > button:not(#photoEditorPan):not(#photoEditorAddText):not(#photoEditorUndo) { display: none; }
-
-    .photo-editor-text-tools {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-      min-width: 0;
-    }
-
-    .photo-editor-text-tools[hidden] {
-      display: none;
-    }
-
-    .photo-editor-text-tools input[type="range"] { width: min(112px, 20vw); min-width: 70px; }
-    .photo-editor-text-tools label { display: inline-flex; align-items: center; gap: 5px; min-width: 0; color: var(--muted); font-size: 11px; font-weight: 800; }
-    .photo-editor-text-step { width: 30px; min-width: 30px; height: 30px; min-height: 30px; padding: 0; font-size: 18px; }
-
-    .photo-editor-canvas-shell.is-text-editing #photoEditorCanvas {
-      cursor: move;
-    }
-
-    .photo-editor-canvas-shell.is-pan-mode #photoEditorCanvas {
-      cursor: grab;
-    }
-
-    .photo-editor-canvas-shell.is-crop-mode #photoEditorCanvas { cursor: crosshair; }
-
-    .photo-editor-canvas-shell.is-panning #photoEditorCanvas {
-      cursor: grabbing;
-    }
 
     .gesture-zoom-controls {
       display: flex;
@@ -4692,19 +4600,6 @@
       gap: 7px;
     }
 
-    .photo-editor-normal-tools { display: contents; }
-    .photo-editor-normal-tools[hidden] { display: none; }
-    .photo-editor-pending-actions {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      min-height: 42px;
-      padding: 4px 0;
-    }
-
-    .photo-editor-pending-actions[hidden] { display: none; }
-    .photo-editor-pending-label { color: var(--muted); font-size: 12px; font-weight: 800; }
-    .photo-editor-pending-actions button { width: auto; min-width: 94px; padding: 0 12px; font-size: 14px; }
 
     .gesture-zoom-controls .zoom-step {
       width: 44px;
@@ -4728,44 +4623,97 @@
       font-weight: 800;
     }
     #photoEditorDialog {
-      width: min(1100px, calc(100vw - 20px));
-      height: min(900px, calc(100dvh - 20px));
-      max-height: calc(100dvh - 20px);
-      box-sizing: border-box;
-      overflow: hidden;
+      width: min(1180px, calc(100vw - 32px)); height: min(940px, calc(100dvh - 32px));
+      max-height: 100dvh; max-width: 100vw; padding: 0; overflow: hidden; border: 0;
+      background: #f7faf9; color: #1d3139;
     }
-
-    #photoEditorDialog > form {
-      height: 100%;
-      min-height: 0;
-      min-width: 0;
-      display: grid;
-      grid-template-rows: auto auto minmax(0, 1fr);
-      overflow: hidden;
+    #photoEditorDialog > form { display: grid; grid-template-rows: auto minmax(0,1fr) auto; gap: 0; height: 100%; padding: 0; }
+    #photoEditorDialog [hidden] { display: none !important; }
+    #photoEditorDialog :is(button,input,textarea) { margin: 0; box-sizing: border-box; }
+    #photoEditorDialog button {
+      background: transparent; border: 1px solid transparent; color: inherit;
+      width: auto; min-width: 42px; height: 44px; min-height: 44px; padding: 0 8px; border-radius: 10px;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px; touch-action: manipulation;
+      font-size: 14px; font-weight: 700; box-shadow: none;
     }
-
+    #photoEditorDialog button:disabled { opacity: .31; }
+    @media (hover: hover) { #photoEditorDialog button:not(:disabled):hover { background: #e4efed; color: #105b6a; } }
+    #photoEditorDialog button[aria-pressed=true]:not([data-ink]), #photoEditorDialog #photoEditorMore[aria-expanded=true] {
+      color: #08667c; background: #d7ecf2; border-color: #9dcbd6;
+    }
+    #photoEditorDialog button.pe-primary { background: #18748d; color: #fff; }
+    #photoEditorDialog button.pe-delete { color: #af3434; }
+    #photoEditorDialog svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+    .pe-row, .pe-header, #photoEditorNav, #photoEditorColors, #photoEditorTextTools { display: flex; align-items: center; justify-content: center; gap: 4px; }
+    .pe-header { padding: 7px 10px; }
+    #photoEditorTitle { margin-right: auto; padding-left: 6px; }
+    #photoEditorPosition { font-weight: 700; font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    #photoEditorNav { margin-right: auto; }
+    .pe-workspace { position: relative; min-height: 0; min-width: 0; }
     .photo-editor-canvas-shell {
-      display: block;
-      min-height: 220px;
-      max-height: none;
-      overflow: auto;
-      padding: 10px;
-      background: #11181c;
-      overscroll-behavior: contain;
-      scroll-behavior: auto;
-      touch-action: none;
+      display: flex; width: 100%; height: 100%; overflow: hidden; touch-action: none;
+      background: #11191e; overscroll-behavior: contain; user-select: none; -webkit-user-select: none;
+      -webkit-touch-callout: none;
     }
-
-    #photoEditorCanvas {
-      display: block;
-      max-width: none;
-      height: auto;
-      margin: 0 auto;
-      background: #fff;
-      cursor: crosshair;
-      touch-action: none;
-      user-select: none;
-      -webkit-user-drag: none;
+    #photoEditorCanvas { display: block; flex: none; margin: auto; max-width: none; height: auto; cursor: crosshair; touch-action: none; }
+    #photoEditorHint {
+      position: absolute; top: 8px; left: 50%; transform: translateX(-50%); pointer-events: none;
+      max-width: 92%; width: max-content; text-align: center; font-size: 13px; font-weight: 600;
+      padding: 6px 12px; background: #0c202dd9; color: #fff; border-radius: 9px;
+    }
+    #photoEditorDock { position: relative; padding: 3px 8px 7px; background: #fff; }
+    #photoEditorDock > .pe-row { min-height: 46px; }
+    #photoEditorStyle { gap: 18px; }
+    #photoEditorColors { gap: 0; }
+    #photoEditorColors button, #photoEditorColors label { display: grid; place-items: center; min-width: 0; width: 38px; height: 42px; padding: 0; }
+    #photoEditorColors button::after {
+      content: ""; height: 22px; width: 22px; background: var(--ink-sample); border: 1px solid #14242c40; border-radius: 50%;
+    }
+    #photoEditorColors button[aria-pressed=true]::after { box-shadow: 0 0 0 2px white, 0 0 0 4px #16687d; }
+    #photoEditorColors label { position: relative; cursor: pointer; margin: 0; }
+    #photoEditorColors label::before { content: ""; width: 22px; height: 22px; border-radius: 50%; background: conic-gradient(#ee3535,#fc3,#48ce68,#3083f2,#bf46c3,#ee3535); }
+    #photoEditorColor { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+    #photoEditorDialog input[type=range] { width: min(160px,24vw); min-width: 0; height: 42px; padding: 0; accent-color: #18748d; }
+    #photoEditorDialog #photoEditorSize { max-width: 180px; flex: 1 1 120px; }
+    #photoEditorTextEditor { padding: 5px 0 0; }
+    #photoEditorText, #photoEditorCaption { width: 100%; padding: 8px 12px; font-size: 16px; line-height: 1.3; min-height: 42px; }
+    #photoEditorText { display: block; max-height: min(100px,20dvh); resize: none; }
+    #photoEditorAngle { display: flex; align-items: center; flex-direction: row; gap: 7px; margin: 0; min-width: 0; }
+    #photoEditorPendingLabel { font-size: 12px; color: var(--muted); }
+    #photoEditorAdditional { padding-left: 8px; border-left: 1px solid var(--line); }
+    #photoEditorAdditional span, #photoEditorDialog #photoEditorMore { display: none; }
+    #photoDiscardDialog { width: min(400px,94vw); }
+    #photoDiscardDialog .pe-row { justify-content: flex-end; gap: 12px; }
+    #photoDiscardDialog h3 { margin: 4px 0; }
+    @media (max-width: 860px), (max-height: 560px) {
+      #photoEditorDialog { inset: 0; width: 100vw; height: var(--pe-height,100dvh); top: var(--pe-top,0px); max-width: 100vw; margin: 0; border-radius: 0; }
+      #photoEditorDialog > form { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+      #photoEditorDialog .pe-header { gap: 1px; justify-content: space-between; padding: 4px; }
+      #photoEditorNav { margin-right: 0; gap: 0; }
+      #photoEditorTitle { display: none; }
+      #photoEditorDock { padding: 2px 4px; }
+      #photoEditorTools { gap: 1px; justify-content: space-evenly; }
+      #photoEditorDialog #photoEditorMore { display: inline-flex; }
+      #photoEditorAdditional {
+        position: absolute; z-index: 1; bottom: calc(100% - 1px); left: 50%; width: min(100%,520px);
+        transform: translateX(-50%); display: none; background: #fff; padding: 8px; border-radius: 14px 14px 0 0;
+        box-shadow: 0 -7px 20px #0002; grid-template-columns: repeat(4,minmax(0,1fr));
+      }
+      #photoEditorAdditional span { display: block; font-size: 11px; }
+      #photoEditorAdditional button { display: flex; flex-direction: column; height: 60px; padding: 1px; }
+      #photoEditorMore[aria-expanded=true] + #photoEditorAdditional { display: grid; }
+      #photoEditorStyle { gap: 8px; }
+      #photoEditorColors :is(button,label) { width: min(9vw,38px); }
+      #photoEditorPendingActions { justify-content: space-between; }
+      #photoEditorDialog :is(.pe-header,#photoEditorNav,#photoEditorTools,#photoEditorTextTools) > button {
+        min-width: min(11.6vw,46px); padding: 0 6px;
+      }
+    }
+    @media (max-height: 425px) {
+      #photoEditorDock > .pe-row { min-height: 40px; }
+      #photoEditorText { max-height: 58px; }
+      #photoEditorDialog:has(#photoEditorText:focus) .pe-header { display: none; }
+      #photoEditorDialog:has(#photoEditorText:focus) > form { grid-template-rows: minmax(0,1fr) auto; }
     }
     .todo-form-assignees {
       display: grid;
@@ -5832,6 +5780,8 @@
       .billing-day-breakdown-line { gap: 8px; }
       .billing-day-breakdown-line > strong { min-width: 88px; }
       .billing-financial-row { grid-template-columns: 82px minmax(0, 1fr) auto auto; gap: 6px; padding: 8px 9px; }
+      .billing-payments .payment { grid-template-columns: minmax(0, 1fr) auto auto; }
+      .billing-payments .payment > span:nth-child(2) { grid-row: 2; grid-column: 1 / -1; }
       .billing-task-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "time hours" "info pay"; gap: 4px 8px; align-items: start; }
       .billing-task-time { grid-area: time; }
       .billing-task-info { grid-area: info; }
@@ -5845,41 +5795,16 @@
       .billing-line-edit input { width: 100%; }
       .todo-form-photo-row { grid-template-columns: minmax(0, 1fr) auto; align-items: flex-start; min-width: 0; }
       .todo-form-photo-row .todo-form-attachment-preview { width: auto; }
+      .todo-form-photo-row .todo-form-attachment-preview,
+      .todo-form-photo-row .todo-form-photo-actions { grid-column: 1 / -1; }
+      .todo-form-photo-row .todo-form-photo-actions { flex-wrap: wrap; justify-content: flex-end; }
       .todo-form-photo-row > .todo-form-photo-comment,
       .todo-form-photo-row > .todo-form-video-progress,
       .todo-form-photo-row > .todo-form-attachment-detail { grid-column: 1 / -1; }
       .todo-form-video-player { grid-column: 1 / -1; max-width: 100%; }
-      #todoFormPhotoList .todo-form-attachment-thumb { width: 150px; height: 112px; flex-basis: 150px; }
+      :is(#todoFormPhotoList, #advancePhotoList) .todo-form-attachment-thumb { width: 150px; height: 112px; flex-basis: 150px; }
       .todo-form-photo-actions { gap: 4px; }
       .todo-form-photo-actions > button { min-width: 36px; min-height: 36px; padding: 5px 7px; }
-      #photoEditorDialog { inset: 0; width: 100vw; height: 100dvh; max-width: 100vw; max-height: 100dvh; margin: 0; border-radius: 0; }
-      #photoEditorDialog > form { height: 100%; min-height: 0; min-width: 0; display: grid; grid-template-rows: auto auto minmax(0, 1fr); overflow: hidden; }
-      #photoEditorDialog .modal-head { padding: 10px 12px; }
-      #photoEditorDialog .photo-editor-toolbar {
-        display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
-        min-width: 0; max-width: 100%; max-height: 31dvh; overflow-x: hidden; overflow-y: auto; align-content: start; gap: 6px; padding: 8px;
-      }
-      #photoEditorDialog .photo-editor-toolbar > label,
-      #photoEditorDialog .photo-editor-toolbar > button { min-width: 0; min-height: 38px; }
-      #photoEditorDialog .photo-editor-main-tools { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
-      #photoEditorDialog .photo-editor-main-tools > button { width: 44px; min-width: 44px; min-height: 44px; }
-      #photoEditorDialog .photo-editor-tool { min-height: 44px; min-width: 44px; }
-      #photoEditorDialog .photo-editor-toolbar:has(#photoEditorTextEditor:not([hidden])) { max-height: 48dvh; }
-      #photoEditorDialog .photo-editor-size-control { grid-column: span 2; }
-      #photoEditorDialog .photo-editor-size-control input { width: 100%; min-width: 0; flex: 1 1 auto; }
-      #photoEditorDialog .photo-editor-text-editor,
-      #photoEditorDialog .gesture-zoom-controls { grid-column: 1 / -1; width: 100%; }
-      #photoEditorDialog .photo-editor-text-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
-      #photoEditorDialog .photo-editor-text-editor[hidden] { display: none; }
-      #photoEditorDialog .photo-editor-text-tools { display: flex; flex-wrap: wrap; gap: 6px; }
-      #photoEditorDialog .photo-editor-text-tools label { display: flex; width: 100%; }
-      #photoEditorDialog .photo-editor-text-tools input[type="range"] { width: 100%; min-width: 0; min-height: 40px; flex: 1; }
-      #photoEditorDialog .gesture-zoom-controls { display: grid; grid-template-columns: 38px minmax(0, 1fr) 38px 38px; gap: 6px; }
-      #photoEditorDialog .photo-editor-pending-actions { display: inline-flex; grid-column: 1 / -1; justify-content: stretch; }
-      #photoEditorDialog .photo-editor-pending-actions[hidden] { display: none; }
-      #photoEditorDialog .photo-editor-pending-actions button { flex: 1 1 0; min-width: 0; }
-      #photoEditorDialog .zoom-value { text-align: center; align-self: center; }
-      #photoEditorDialog .photo-editor-canvas-shell { min-width: 0; min-height: 0; max-height: none; padding: 6px; overscroll-behavior: contain; }
       .client-billing-intro { display: grid; gap: 10px; }
       .client-billing-intro-actions { display: flex; flex-wrap: wrap; gap: 8px; }
       .client-billing-intro .secondary { width: 100%; }
@@ -6752,6 +6677,7 @@
             <strong>Priloge</strong>
           </div>
           <div id="todoFormPhotoList"></div>
+          <button type="button" class="secondary capture-again" id="todoCaptureAgain" hidden>Fotografiraj še eno</button>
           <div class="todo-drive-files" id="todoFormDriveFileList"></div>
 
           <div class="todo-drive-link-input hidden" id="todoFormDriveLinkPanel">
@@ -6852,7 +6778,7 @@
       <div class="modal-body">
         <p class="todo-meta" id="paymentRemaining"></p>
         <label>Znesek (EUR)<input id="paymentAmount" type="text" data-calc="2" autocomplete="off" spellcheck="false" title="Število ali izračun, npr. 18+44" min="0.01" step="0.01"></label>
-        <label>Opomba (neobvezno)<textarea id="paymentNote" rows="3" placeholder="Npr. gotovina, nakazilo, akontacija"></textarea></label>
+        <label>Opomba (neobvezno)<textarea id="paymentNote" maxlength="1000" rows="3" placeholder="Npr. gotovina, nakazilo, akontacija"></textarea></label>
         <div class="actions"><button class="secondary" id="cancelPaymentDialog" type="button">Prekliči</button><button class="primary" type="submit">Zabeleži izplačilo</button></div>
       </div>
     </form>
@@ -6865,7 +6791,7 @@
         <label>Delavec <select id="advanceWorker"></select></label>
         <label>Komentar <textarea id="advanceReason" rows="3" placeholder="Kaj je bilo založeno in zakaj"></textarea></label>
         <label id="advanceProjectField">Poveži s projektom (testno)<input id="advanceProjectSearch" type="search" placeholder="Išči odprto opravilo"><select id="advanceProject"><option value="">Brez povezave</option></select></label>
-        <div class="todo-form-attachments"><strong>Dokazilo</strong><div id="advancePhotoList"></div><div class="todo-form-attachment-actions"><label class="secondary add-photo">Galerija slik<input class="hidden-file" id="advancePhotoInput" type="file" accept="image/*" multiple></label><label class="secondary add-photo">Fotografiraj<input class="hidden-file" id="advanceCameraInput" type="file" accept="image/*" capture="environment"></label><label class="secondary add-photo">PDF / datoteka<input class="hidden-file" id="advancePdfInput" type="file" accept="application/pdf,.pdf" multiple></label></div></div>
+        <div class="todo-form-attachments"><strong>Dokazilo</strong><div id="advancePhotoList"></div><button type="button" class="secondary capture-again" id="advanceCaptureAgain" hidden>Fotografiraj še eno</button><div class="todo-form-attachment-actions"><label class="secondary add-photo">Galerija slik<input class="hidden-file" id="advancePhotoInput" type="file" accept="image/*" multiple></label><label class="secondary add-photo">Fotografiraj<input class="hidden-file" id="advanceCameraInput" type="file" accept="image/*" capture="environment"></label><label class="secondary add-photo">PDF / datoteka<input class="hidden-file" id="advancePdfInput" type="file" accept="application/pdf,.pdf" multiple></label></div></div>
         <div class="actions"><button class="secondary" id="cancelAdvanceDialog" type="button">Prekliči</button><button class="primary" id="saveAdvance" type="submit">Shrani</button></div>
       </div>
     </form>
@@ -6977,78 +6903,98 @@
       <div class="attachment-preview-body">
         <img id="attachmentPreviewImage" alt="Predogled priloge">
       </div>
+      <label class="attachment-preview-caption" id="attachmentPreviewCaption" hidden>
+        Opis fotografije
+        <textarea id="attachmentPreviewComment" rows="2" maxlength="500" enterkeyhint="done" placeholder="Vpiši opis fotografije" readonly></textarea>
+      </label>
     </form>
   </dialog>
 
-  <dialog id="photoEditorDialog">
-    <form method="dialog">
-      <div class="modal-head">
-        <h3 id="photoEditorTitle">Uredi fotografijo</h3>
-        <div class="modal-head-actions" id="photoEditorHeaderActions">
-          <button class="photo-editor-tool primary" id="photoEditorSave" type="button" title="Shrani sliko" aria-label="Shrani sliko">&#10003;</button>
-          <button class="icon-btn" id="photoEditorClose" type="button" title="Zapri brez shranjevanja" aria-label="Zapri brez shranjevanja">&times;</button>
+  <dialog id="photoEditorDialog" aria-labelledby="photoEditorTitle">
+    <form method="dialog" novalidate>
+      <header class="pe-header">
+        <button type="button" id="photoEditorClose" title="Zapri" aria-label="Zapri"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18L18 6"/></svg></button>
+        <strong id="photoEditorTitle">Uredi fotografijo</strong>
+        <div id="photoEditorNav">
+          <button type="button" id="photoEditorPrev" title="Prejšnja fotografija" aria-label="Prejšnja fotografija"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><span id="photoEditorPosition"></span><button type="button" id="photoEditorNext" title="Naslednja fotografija" aria-label="Naslednja fotografija"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
         </div>
+        <button type="button" id="photoEditorUndo" title="Razveljavi" aria-label="Razveljavi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5L3 11l6 6M3 11h11a6 6 0 0 1 6 6v2"/></svg></button>
+          <button type="button" id="photoEditorRedo" title="Ponovi" aria-label="Ponovi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l6 6-6 6m6-6H10a6 6 0 0 0-6 6v2"/></svg></button>
+          <button type="button" id="photoEditorCaptionToggle" title="Opis fotografije" aria-label="Opis fotografije"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H9l-5 4V4ZM8 9h9M8 13h6"/></svg></button>
+        <button type="button" id="photoEditorSave" title="Uporabi spremembe" aria-label="Uporabi spremembe" class="pe-primary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13l5 5L20 6"/></svg></button>
+      </header>
+      <div class="pe-workspace">
+        <div class="photo-editor-canvas-shell" id="photoEditorShell">
+          <canvas id="photoEditorCanvas" aria-label="Fotografija z oznakami"></canvas>
+        </div>
+        <div id="photoEditorHint" role="status" hidden></div>
       </div>
-      <div class="photo-editor-toolbar" role="toolbar" aria-label="Orodja za urejanje slike">
-        <div id="photoEditorNormalTools" class="photo-editor-normal-tools">
-        <div class="photo-editor-main-tools" aria-label="Orodja za urejanje slike">
-          <label class="photo-editor-color-control" title="Barva črte in besedila" aria-label="Barva črte in besedila">
-            <input id="photoEditorColor" type="color" value="#ff2d2d">
-          </label>
-          <button class="photo-editor-tool is-active" id="photoEditorDraw" type="button" title="Riši" aria-label="Riši">&#9998;</button>
-          <button class="photo-editor-tool" id="photoEditorPan" type="button" title="Premakni sliko" aria-label="Premakni sliko">&#9995;</button>
-          <button class="photo-editor-tool" id="photoEditorCrop" type="button" title="Obreži sliko" aria-label="Obreži sliko">&#9986;</button>
-          <button class="photo-editor-tool" id="photoEditorRotateLeft" type="button" title="Zavrti sliko levo" aria-label="Zavrti sliko levo">&#8634;</button>
-          <button class="photo-editor-tool" id="photoEditorRotateRight" type="button" title="Zavrti sliko desno" aria-label="Zavrti sliko desno">&#8635;</button>
-          <button class="photo-editor-tool" id="photoEditorAddText" type="button" title="Dodaj besedilo" aria-label="Dodaj besedilo">T</button>
-          <button class="photo-editor-tool" id="photoEditorUndo" type="button" title="Razveljavi zadnje dejanje" aria-label="Razveljavi zadnje dejanje">&#8630;</button>
-          <button class="photo-editor-tool danger" id="photoEditorClear" type="button" title="Počisti oznake" aria-label="Počisti oznake">&#9003;</button>
+      <div id="photoEditorDock">
+        <div id="photoEditorCaptionBox" class="pe-row" hidden>
+          <input type="text" id="photoEditorCaption" maxlength="500" aria-label="Opis fotografije" placeholder="Opis pod fotografijo">
+          <button type="button" id="photoEditorCaptionDone">Končaj</button>
         </div>
-        <label class="photo-editor-size-control" title="Debelina črte">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="5" cy="10" r="2"></circle><circle cx="14" cy="10" r="5"></circle></svg>
-          <input id="photoEditorSize" type="range" min="2" max="30" value="2" aria-label="Debelina črte">
-        </label>
-        <div class="gesture-zoom-controls" aria-label="Povečava urejevalnika">
-          <button class="photo-editor-tool" id="photoEditorZoomOut" type="button" aria-label="Pomanjšaj">&minus;</button>
-          <span class="zoom-value" id="photoEditorZoomValue">100 %</span>
-          <button class="photo-editor-tool" id="photoEditorZoomIn" type="button" aria-label="Povečaj">&plus;</button>
-          <button class="photo-editor-tool" id="photoEditorFit" type="button" title="Prilagodi sliko" aria-label="Prilagodi sliko">&#8862;</button>
+        <div id="photoEditorTextEditor" hidden>
+          <textarea id="photoEditorText" rows="1" maxlength="500" placeholder="Dotakni se slike ali vpiši napis" aria-label="Napis na sliki"></textarea>
         </div>
-        </div>
-        <div class="photo-editor-text-editor" id="photoEditorTextEditor" hidden>
-          <label class="photo-editor-text-entry">
-            <span class="sr-only">Besedilo</span>
-            <textarea id="photoEditorText" rows="2" maxlength="500" placeholder="Vpiši oznako za sliko" aria-label="Besedilo na sliki"></textarea>
-          </label>
-          <div class="photo-editor-text-tools" id="photoEditorTextTools" hidden>
-            <label title="Velikost besedila">
-              <button class="photo-editor-tool photo-editor-text-step" id="photoEditorTextSmaller" type="button" aria-label="Manjša pisava">&minus;</button>
-              <input id="photoEditorTextSize" type="range" min="12" max="512" value="32" aria-label="Velikost besedila">
-              <button class="photo-editor-tool photo-editor-text-step" id="photoEditorTextLarger" type="button" aria-label="Večja pisava">&plus;</button>
-            </label>
-            <label title="Vrtenje besedila">
-              <span class="sr-only">Vrtenje</span>
-              <input id="photoEditorTextRotation" type="range" min="-180" max="180" value="0" aria-label="Vrtenje besedila">
-            </label>
-            <button class="photo-editor-tool danger" id="photoEditorDeleteText" type="button" title="Odstrani napis" aria-label="Odstrani napis">&#128465;</button>
-            <button class="photo-editor-tool" id="photoEditorFinishText" type="button">Končaj napis</button>
-            <small class="photo-editor-text-hint">Napis premakni z enim prstom. Sliko povečaj z dvema; za premik slike izberi roko.</small>
+        <div class="pe-row" id="photoEditorStyle">
+          <div id="photoEditorColors" role="group" aria-label="Barva">
+            <button type="button" data-ink="#f83240" aria-label="Rdeča"></button>
+            <button type="button" data-ink="#ffd333" aria-label="Rumena"></button>
+            <button type="button" data-ink="#43df89" aria-label="Zelena"></button>
+            <button type="button" data-ink="#3db6ff" aria-label="Modra"></button>
+            <button type="button" data-ink="#ffffff" aria-label="Bela"></button>
+            <button type="button" data-ink="#181e26" aria-label="Črna"></button>
+            <label title="Druga barva"><input id="photoEditorColor" type="color" aria-label="Druga barva" value="#f83240"></label>
+          </div>
+          <input id="photoEditorSize" type="range" min="2" max="30" step="1" aria-label="Debelina črte">
+          <div id="photoEditorTextTools" hidden>
+            <button type="button" id="photoEditorTextSmaller" title="Manjša pisava" aria-label="Manjša pisava"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16"/></svg></button>
+          <button type="button" id="photoEditorTextLarger" title="Večja pisava" aria-label="Večja pisava"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg></button>
           </div>
         </div>
-        <div class="photo-editor-pending-actions" id="photoEditorPendingActions" hidden>
-          <span class="photo-editor-pending-label" id="photoEditorPendingLabel"></span>
-          <button class="photo-editor-tool primary" id="photoEditorConfirmPending" type="button">Potrdi</button>
-          <button class="photo-editor-tool" id="photoEditorCancelPending" type="button">Povrni</button>
+        <div class="pe-row" id="photoEditorSelection" hidden>
+          <button type="button" id="photoEditorEditText">Uredi napis</button>
+          <label id="photoEditorAngle">Kot <input id="photoEditorTextRotation" type="range" min="-180" max="180" aria-label="Zasuk napisa"></label>
+          <button type="button" id="photoEditorDelete" title="Odstrani oznako" aria-label="Odstrani oznako" class="pe-delete"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/></svg></button><button type="button" id="photoEditorFinishText" title="Končaj izbor" aria-label="Končaj izbor"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13l5 5L20 6"/></svg></button>
+        </div>
+        <div class="pe-row" id="photoEditorPendingActions" hidden>
+          <span id="photoEditorPendingLabel"></span>
+          <button type="button" id="photoEditorCancelPending" title="Prekliči" aria-label="Prekliči"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18L18 6"/></svg><span>Prekliči</span></button>
+          <button type="button" id="photoEditorConfirmPending" title="Potrdi" aria-label="Potrdi" class="pe-primary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13l5 5L20 6"/></svg><span>Potrdi</span></button>
+        </div>
+        <div class="pe-row photo-editor-main-tools" id="photoEditorTools">
+          <button type="button" id="photoEditorDraw" title="Svinčnik" aria-label="Svinčnik" data-photo-tool="pen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16L16 4a2.83 2.83 0 1 1 4 4L8 20l-5 1ZM14 6l4 4M4 16l4 4"/></svg></button>
+          <button type="button" id="photoEditorArrow" title="Puščica" aria-label="Puščica" data-photo-tool="arrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20L20 4M8 4h12v12"/></svg></button>
+          <button type="button" id="photoEditorCircle" title="Elipsa" aria-label="Elipsa" data-photo-tool="circle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12a10 8 0 1 1-20 0 10 8 0 1 1 20 0Z"/></svg></button>
+          <button type="button" id="photoEditorRect" title="Pravokotnik" aria-label="Pravokotnik" data-photo-tool="rect"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3Z"/></svg></button>
+          <button type="button" id="photoEditorNumber" title="Številka" aria-label="Številka" data-photo-tool="number"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM10 10l3-3v10M10 17h6"/></svg></button>
+          <button type="button" id="photoEditorAddText" title="Napis" aria-label="Napis" data-photo-tool="text"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8V5h14v3M12 5v14M8 19h8"/></svg></button>
+          <button type="button" id="photoEditorEraser" title="Radirka" aria-label="Radirka" data-photo-tool="eraser"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14L14 3l7 7-10 10H8ZM8 9l7 7m-5 4h11"/></svg></button>
+          <button type="button" id="photoEditorMore" title="Več orodij" aria-label="Več orodij"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.2M12 12h.2M19 12h.2" stroke-width="4"/></svg></button>
+          <div id="photoEditorAdditional" class="pe-row">
+            <button type="button" id="photoEditorMarker" title="Flomaster" aria-label="Flomaster" data-photo-tool="marker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16l5 5 3-4 2 .3L21 10l-7-7-7 7 .3 2ZM7 12l5 5M3 21h5"/></svg><span>Flomaster</span></button>
+            <button type="button" id="photoEditorCrop" title="Obreži" aria-label="Obreži"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2v16h16M2 6h16v16"/></svg><span>Obreži</span></button>
+            <button type="button" id="photoEditorRotateLeft" title="Zavrti levo" aria-label="Zavrti levo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10a9 9 0 1 1 2 8M3 4v6h6"/></svg><span>Zavrti levo</span></button>
+            <button type="button" id="photoEditorRotateRight" title="Zavrti desno" aria-label="Zavrti desno"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 10a9 9 0 1 0-2 8M21 4v6h-6"/></svg><span>Zavrti desno</span></button>
+            <button type="button" id="photoEditorZoomOut" title="Pomanjšaj" aria-label="Pomanjšaj"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16"/></svg><span>Pomanjšaj</span></button>
+            <button type="button" id="photoEditorZoomIn" title="Povečaj" aria-label="Povečaj"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg><span>Povečaj</span></button>
+            <button type="button" id="photoEditorFit" title="Prilagodi" aria-label="Prilagodi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10V4h6m4 0h6v6M4 14v6h6m4 0h6v-6"/></svg><span>Prilagodi</span></button>
+            <button type="button" id="photoEditorClear" title="Počisti oznake" aria-label="Počisti oznake" class="pe-delete"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/></svg><span>Počisti oznake</span></button>
+          </div>
         </div>
       </div>
-      <div class="photo-editor-canvas-shell">
-        <canvas id="photoEditorCanvas"></canvas>
-      </div>
-      <div class="modal-action-mirrors" id="photoEditorFooterActions" aria-label="Dejanja urejanja slike">
-        <button class="secondary" id="photoEditorFooterClose" type="button">Zapri brez shranjevanja</button>
-        <button class="primary" id="photoEditorFooterSave" type="button">Shrani sliko</button>
-      </div>
     </form>
+  </dialog>
+  <dialog id="photoDiscardDialog" aria-labelledby="photoDiscardTitle">
+    <div class="modal-body">
+      <h3 id="photoDiscardTitle">Zavržeš spremembe fotografij?</h3>
+      <p>Spremembe v tem urejevalniku še niso prenesene v opravilo.</p>
+      <div class="pe-row">
+        <button type="button" class="secondary" id="photoEditorContinue">Nadaljuj urejanje</button>
+        <button type="button" class="danger" id="photoEditorDiscard">Zavrzi</button>
+      </div>
+    </div>
   </dialog>
 
   <dialog id="appSettingsDialog">
@@ -7530,10 +7476,6 @@ const state = {
       dayTimelineDrafts: new Map(),
       dayTimelineSaving: false,
       dayTimelineSessionId: 0,
-      dayTimelineHoursWarning: null,
-      dayTimelineHoursPendingSourceId: "",
-      dayTimelineHoursResolvedSourceId: "",
-      todoHoursFixingTime: false,
       dayTimelineMinuteHeight: 1,
       dayTimelinePointers: new Map(),
       dayTimelineGesture: null,
@@ -7628,6 +7570,18 @@ const { openTechnicalConfig, installAppConfigBindings } = createAppConfigEditor(
 installAppConfigBindings();
 
     // Feature composition. Fixed modules are assembled into this same CSP script.
+/* @indus-module:editor/photo-scene */
+/* @indus-module:editor/photo-editor */
+const { openPhotoEditor, installPhotoEditor } = createPhotoEditor({
+    $, state, sceneTools: createPhotoScene(), createLocalUuid,
+    isPdfAttachment: photo => isPdfAttachment(photo),
+    isVideoAttachment: photo => isVideoAttachment(photo),
+    attachmentSource: photo => attachmentSource(photo),
+    canvasAsLimitedJpegDataUrl: canvas => canvasAsLimitedJpegDataUrl(canvas),
+    renderTodoFormPhotos: () => renderTodoFormPhotos(),
+    showNotice: message => showNotice(message),
+    moduleValues: { get appConfig() { return appConfig; } }
+});
 /* @indus-module:editor/media-preview */
 const {
   attachmentSource,
@@ -7638,21 +7592,17 @@ const {
   attachmentDisplayName,
   attachmentSymbolMarkup,
   openAttachmentPreview,
-  openPhotoEditor,
   renderTodoPhotoHtml,
   installMediaPreviewBindings1,
   installMediaPreviewBindings2
 } = createMediaPreview({
     $,
     state,
-    canvasAsLimitedJpegDataUrl: (...args) => canvasAsLimitedJpegDataUrl(...args),
+    openPhotoEditor,
     escapeHtml: (...args) => escapeHtml(...args),
     openTodoDialog: (...args) => openTodoDialog(...args),
-    renderTodoFormPhotos: (...args) => renderTodoFormPhotos(...args),
     showNotice: (...args) => showNotice(...args),
-    todoAttachmentsDataLength: (...args) => todoAttachmentsDataLength(...args),
     moduleValues: {
-      get appConfig() { return appConfig; },
       get attachmentPreviewBody() { return attachmentPreviewBody; }
     }
 });
@@ -7660,11 +7610,16 @@ const {
 /* @indus-module:editor/media-upload */
 const {
   uploadTodoPdfFile,
+  renderAdvancePhotos,
   renderTodoDriveFilesHtml,
   renderTodoFormDriveFiles,
   setTodoVideoUploadStatus,
   scheduleTodoFormPhotoPreviews,
   renderTodoFormPhotos,
+  prepareQueuedAttachments,
+  refreshQueuedAttachments,
+  renewDraftAttachments,
+  showUnavailableAttachment,
   markTodoDialogAttachmentsSaved,
   discardTemporaryTodoAttachments,
   installDriveAttachmentBindings1,
@@ -7674,7 +7629,7 @@ const {
     state,
     api: (...args) => api(...args),
     attachmentDisplayName: (...args) => attachmentDisplayName(...args),
-    attachmentLabel: (...args) => attachmentLabel(...args),
+    clearFormValidationError: (...args) => clearFormValidationError(...args),
     attachmentSource: (...args) => attachmentSource(...args),
     attachmentSymbolMarkup: (...args) => attachmentSymbolMarkup(...args),
     attachmentThumbnailSource: (...args) => attachmentThumbnailSource(...args),
@@ -7682,6 +7637,7 @@ const {
     createPdfThumbnailSafely: (...args) => createPdfThumbnailSafely(...args),
     escapeHtml: (...args) => escapeHtml(...args),
     findTodoClient: (...args) => findTodoClient(...args),
+    isNewTodoCreationDialog: (...args) => isNewTodoCreationDialog(...args),
     isPdfAttachment: (...args) => isPdfAttachment(...args),
     isSupportedImageFile: (...args) => isSupportedImageFile(...args),
     isVideoAttachment: (...args) => isVideoAttachment(...args),
@@ -7736,6 +7692,7 @@ const {
     $,
     state,
     readCalculation: calculationFields.read,
+    renewDraftAttachments: (...args) => renewDraftAttachments(...args),
     offlineStoreRequest: (...args) => offlineStoreRequest(...args),
     openTodoDialog: (...args) => openTodoDialog(...args),
     selectedTodoFormAssignees: (...args) => selectedTodoFormAssignees(...args),
@@ -7756,7 +7713,6 @@ const {
   todoFormSelectedClient,
   syncTodoFormClientContacts,
   invalidTodoForm,
-  validateTodoHoursClient,
   validateTodo,
   setView,
   startTodoForDate,
@@ -7866,6 +7822,12 @@ const {
     activeWorkerId: (...args) => activeWorkerId(...args),
     api: (...args) => api(...args),
     closeModalBeforeTransition: (...args) => closeModalBeforeTransition(...args),
+    showEditorModal: (dialog, previous) => {
+      // Capture the return point only when the editor is ready. A cancelled
+      // draft read must not leave the next unrelated editor a day to reopen.
+      if (previous === $("dayTimelineDialog")) rememberDayTimelineEditorReturn();
+      showEditorModal(dialog, previous);
+    },
     isNetworkError: (...args) => isNetworkError(...args),
     applyMealDefaults: (...args) => applyMealDefaults(...args),
     applyTodoChangeNoticeToForm: (...args) => applyTodoChangeNoticeToForm(...args),
@@ -7960,7 +7922,6 @@ const {
     escapeHtml: (...args) => escapeHtml(...args),
     findTodoClient: (...args) => findTodoClient(...args),
     finishTodoMutation: (...args) => finishTodoMutation(...args),
-    firstFreeDayTimelineSlot: (...args) => firstFreeDayTimelineSlot(...args),
     formatClientBillableHours: (...args) => formatClientBillableHours(...args),
     invalidTodoForm: (...args) => invalidTodoForm(...args),
     isAdminView: (...args) => isAdminView(...args),
@@ -7970,12 +7931,12 @@ const {
     isNewTodoCreationDialog: (...args) => isNewTodoCreationDialog(...args),
     manualClientBillableMinutes: (...args) => manualClientBillableMinutes(...args),
     markTodoDialogAttachmentsSaved: (...args) => markTodoDialogAttachmentsSaved(...args),
+    showUnavailableAttachment: (...args) => showUnavailableAttachment(...args),
     navigateTodoHistory: (...args) => navigateTodoHistory(...args),
     nextTodoOrder: (...args) => nextTodoOrder(...args),
     normalizeClientName: (...args) => normalizeClientName(...args),
     normalizeTodoFormTimes: (...args) => normalizeTodoFormTimes(...args),
     offlineTodoOps: (...args) => offlineTodoOps(...args),
-    openDayTimeline: (...args) => openDayTimeline(...args),
     openHoursTodoFromCurrent: (...args) => openHoursTodoFromCurrent(...args),
     openTodoDialog: (...args) => openTodoDialog(...args),
     parseBillingNumber: (...args) => parseBillingNumber(...args),
@@ -8008,7 +7969,6 @@ const {
     updateOfflineSyncNotice: (...args) => updateOfflineSyncNotice(...args),
     updateTodoFormStatus: (...args) => updateTodoFormStatus(...args),
     validateTodo: (...args) => validateTodo(...args),
-    validateTodoHoursClient: (...args) => validateTodoHoursClient(...args),
     validationMessageForField: (...args) => validationMessageForField(...args),
     moduleValues: {
       get timeEntryStatusIds() { return timeEntryStatusIds; },
@@ -8059,6 +8019,7 @@ const {
 });
 
 /* @indus-module:payroll-travel */
+/* @indus-module:payroll-finance */
 /* @indus-module:editor/worker-billing */
 const {
   saveBillingSettings,
@@ -8084,6 +8045,7 @@ const {
     activeWorker: (...args) => activeWorker(...args),
     activeWorkerId: (...args) => activeWorkerId(...args),
     api: (...args) => api(...args),
+    createLocalUuid: (...args) => createLocalUuid(...args),
     dateKey: (...args) => dateKey(...args),
     duration: (...args) => duration(...args),
     escapeHtml: (...args) => escapeHtml(...args),
@@ -8871,6 +8833,20 @@ let offlineTodoCreationDraftTimer = 0;
 let offlineSnapshotTimer = 0;
 let offlineTodoRetryTimer = 0;
 let offlineTodoRetryDelayMs = 1_500;
+// If the network goes down before closing the editor can release its
+// lease, this tab may present the same token again. Never persist it in
+// IndexedDB or take the lock of another tab (even for the same worker).
+const queuedEditLocks = new Map();
+
+function rememberQueuedEditLock(todoId, userId, token, expiresAt) {
+      const remaining = Date.parse(expiresAt) - Date.now();
+      if (!token || token.startsWith("offline-") || !(remaining > 0)) return;
+      const lock = { userId, token };
+      queuedEditLocks.set(todoId, lock);
+      window.setTimeout(() => {
+        if (queuedEditLocks.get(todoId) === lock) queuedEditLocks.delete(todoId);
+      }, remaining);
+    }
 
 function offlineTodoDb() {
       return new Promise((resolve, reject) => {
@@ -8936,13 +8912,67 @@ function offlineStoreRequest(storeName, mode, operation) {
       }));
     }
 
+async function pruneExpiredOfflineTodoFiles(now) {
+      // Re-read inside the write transaction: another tab may have synced
+      // or edited the operation. Never resurrect it with the old snapshot.
+      await offlineStoreRequest("todoOps", "readwrite", store => {
+        const request = store.openCursor();
+        request.onsuccess = () => {
+          const cursor = request.result;
+          if (!cursor) return;
+          const record = cursor.value;
+          if (record.localFiles?.some(file => file.expiresAt <= now)) {
+            record.localFiles = record.localFiles.filter(file => file.expiresAt > now);
+            cursor.update(record);
+          }
+          cursor.continue();
+        };
+        return request;
+      });
+    }
+
 async function offlineTodoOps() {
-      return offlineStoreRequest("todoOps", "readonly", (store) => store.getAll());
+      const operations = await offlineStoreRequest("todoOps", "readonly", (store) => store.getAll());
+      const now = Date.now();
+      if (operations.some(op => op.localFiles?.some(file => file.expiresAt <= now))) {
+        await pruneExpiredOfflineTodoFiles(now);
+        return offlineStoreRequest("todoOps", "readonly", (store) => store.getAll());
+      }
+      return operations;
+    }
+
+// Status checks run on every refresh. Keep only the retry and notice fields,
+// never a getAll() array containing every user's queued files and inline images.
+async function offlineTodoQueueStatus() {
+      const userId = state.user?.id, items = [], now = Date.now();
+      if (!userId) return { userId, items };
+      let expired = false;
+      await offlineStoreRequest("todoOps", "readonly", store => {
+        const request = store.openCursor();
+        request.onsuccess = () => {
+          const cursor = request.result;
+          if (!cursor) return;
+          const op = cursor.value;
+          if (op.localFiles?.some(file => file.expiresAt <= now)) expired = true;
+          if (op.userId === userId) items.push({
+            conflict: Boolean(op.conflict), retryAt: op.retryAt,
+            lastError: op.lastError, lastErrorCode: op.lastErrorCode,
+            hasAttachments: Boolean(op.hasAttachments || op.todo?.photos?.some(photo => photo.data || photo.uploadId))
+          });
+          cursor.continue();
+        };
+        return request;
+      });
+      if (expired) await pruneExpiredOfflineTodoFiles(now);
+      return { userId, items };
     }
 
 async function pendingOfflineTodoOpsForCurrentUser() {
-      if (!state.user?.id) return [];
-      return (await offlineTodoOps()).filter((item) => item.userId === state.user.id && !item.conflict);
+      const userId = state.user?.id;
+      if (!userId) return [];
+      const operations = await offlineTodoOps();
+      if (userId !== state.user?.id) return [];
+      return operations.filter(item => item.userId === userId && !item.conflict);
     }
 
 async function offlineTodoConflictsForCurrentUser() {
@@ -9076,7 +9106,7 @@ function scheduleOfflineTodoRetry(delay = offlineTodoRetryDelayMs) {
         offlineTodoRetryTimer = 0;
         try {
           await reconnectAfterOffline();
-          const pending = await pendingOfflineTodoOpsForCurrentUser();
+          const pending = (await offlineTodoQueueStatus()).items.filter(item => !item.conflict);
           if (pending.length && navigator.onLine) {
             offlineTodoRetryDelayMs = Math.min(60_000, Math.max(1_500, offlineTodoRetryDelayMs * 2));
             scheduleOfflineTodoRetry(offlineTodoRetryDelayFor(pending));
@@ -9114,18 +9144,20 @@ async function clearOfflineUserData(userId) {
     }
 
 function offlineSnapshotTodo(todo) {
-      const copy = JSON.parse(JSON.stringify(todo || {}));
-      copy.photos = (copy.photos || []).map((photo) => {
+      const { photos, ...fields } = todo || {};
+      const stripped = (photos || []).map((photo) => {
         const attachment = { ...photo };
         const hadPrivateFile = Boolean(attachment.data || attachment.url || attachment.thumbnailData || attachment.thumbnailUrl);
         delete attachment.data;
         delete attachment.url;
         delete attachment.thumbnailData;
         delete attachment.thumbnailUrl;
+        delete attachment.imageEdit;
         if (hadPrivateFile) attachment.offlineUnavailable = true;
         return attachment;
       });
-      return copy;
+      // Avoid serializing potentially megabytes of photo data just to discard it.
+      return JSON.parse(JSON.stringify({ ...fields, photos: stripped }));
     }
 
 async function saveOfflineSnapshot() {
@@ -9209,12 +9241,13 @@ function isNetworkError(error) {
       return !navigator.onLine || Number(error?.status || 0) === 0 || /network|failed to fetch/i.test(String(error?.message || ""));
     }
 
-async function updateOfflineSyncNotice() {
+async function updateOfflineSyncNotice(status) {
       const notice = $("offlineSyncNotice");
       if (!state.user) return;
-      const ops = (await offlineTodoOps()).filter((item) => item.userId === state.user.id);
+      const { userId, items: ops } = status || await offlineTodoQueueStatus();
+      if (userId !== state.user?.id) return;
       const conflicts = ops.filter((item) => item.conflict).length;
-      const pendingAttachments = ops.filter((item) => (item.todo?.photos || []).some((photo) => photo.data)).length;
+      const pendingAttachments = ops.some(item => item.hasAttachments);
       const shouldShow = state.offlineMode || ops.length > 0;
       notice.classList.toggle("hidden", !shouldShow);
       notice.classList.toggle("conflict", Boolean(conflicts));
@@ -9259,7 +9292,7 @@ async function queueOfflineTodo(operation) {
         } else {
           Object.assign(existing, operation);
         }
-        existing.hasAttachments = Boolean((existing.todo?.photos || []).some((photo) => photo.data));
+        prepareQueuedAttachments(existing);
         existing.attempts = 0;
         existing.lastError = "";
         delete existing.conflict;
@@ -9270,8 +9303,12 @@ async function queueOfflineTodo(operation) {
       } else {
         const queued = { ...operation, userId: state.user.id, createdAt: new Date().toISOString(), attempts: 0, lastError: "" };
         if (queued.kind === "create") delete queued.todo?.id;
-        queued.hasAttachments = Boolean((queued.todo?.photos || []).some((photo) => photo.data));
+        prepareQueuedAttachments(queued);
         await putOfflineTodoOp(queued);
+      }
+      const lock = state.todoEditLock;
+      if (operation.kind === "update" && lock?.todoId === operation.todoId) {
+        rememberQueuedEditLock(operation.todoId, state.user.id, lock.token, lock.expiresAt);
       }
       offlineTodoRetryDelayMs = 1_500;
       saveOfflineSnapshotSoon();
@@ -9283,14 +9320,22 @@ async function flushOfflineTodoQueue() {
       if (state.offlineTodoSyncing || !state.user || !state.token || state.offlineMode || !navigator.onLine) return false;
       state.offlineTodoSyncing = true;
       let retryNeeded = false;
+      let queueStatus, attempted = false;
       try {
+        queueStatus = await offlineTodoQueueStatus();
+        if (queueStatus.userId !== state.user?.id || !queueStatus.items.some(item =>
+          !item.conflict && (!Number(item.retryAt || 0) || Number(item.retryAt) <= Date.now()))) return false;
+        queueStatus = null;
         const pending = await pendingOfflineTodoOpsForCurrentUser();
         const ops = pending
           .filter((item) => !Number(item.retryAt || 0) || Number(item.retryAt) <= Date.now())
           .sort((a, b) => a.id - b.id);
         if (!ops.length) return false;
+        attempted = true;
         for (const op of ops) {
           try {
+            if (await refreshQueuedAttachments(op)) await putOfflineTodoOp(op);
+            if (state.user?.id !== op.userId) return false;
             if (op.kind === "reorder") {
               // Older offline records contain an entire personal ordering.  It
               // cannot be replayed safely after switching to one shared order.
@@ -9311,7 +9356,10 @@ async function flushOfflineTodoQueue() {
             } else if (op.kind === "create") {
               await api("/api/todos", { method: "POST", body: JSON.stringify(op.todo) });
             } else {
-              const lock = await api(todoLockUrl(op.todoId), { method: "POST", body: JSON.stringify({}) });
+              const prior = queuedEditLocks.get(op.todoId);
+              const lockToken = prior?.userId === op.userId && prior.token !== state.todoEditLock?.token ? prior.token : "";
+              const lock = await api(todoLockUrl(op.todoId), { method: "POST", body: JSON.stringify({ lockToken }) });
+              rememberQueuedEditLock(op.todoId, op.userId, lock.lockToken, lock.lock?.expiresAt);
               try {
                 if (op.kind === "update") await api(`/api/todos/${op.todoId}`, { method: "PUT", body: JSON.stringify({ ...op.todo, baseUpdatedAt: op.baseUpdatedAt, editLockToken: lock.lockToken }) });
                 else await api(`/api/todos/${op.todoId}`, { method: "DELETE", body: JSON.stringify({ baseUpdatedAt: op.baseUpdatedAt, editLockToken: lock.lockToken }) });
@@ -9320,12 +9368,14 @@ async function flushOfflineTodoQueue() {
               }
             }
             await removeOfflineTodoOp(op.id);
+            queuedEditLocks.delete(op.todoId);
             offlineTodoRetryDelayMs = 1_500;
           } catch (error) {
             const status = Number(error?.status || 0);
             const lockExpiresAt = Date.parse(String(error?.lock?.expiresAt || ""));
             const waitingForLock = status === 409 && Number.isFinite(lockExpiresAt) && lockExpiresAt > Date.now();
-            if (isNetworkError(error) || status >= 500 || waitingForLock) {
+            const retryTransfer = status === 408 || status === 429 || (status === 409 && Number.isSafeInteger(error.offset));
+            if (isNetworkError(error) || status >= 500 || waitingForLock || retryTransfer) {
               op.attempts = Math.max(0, Number(op.attempts || 0)) + 1;
               op.lastError = "";
               op.retryAt = waitingForLock
@@ -9353,8 +9403,11 @@ async function flushOfflineTodoQueue() {
         return !retryNeeded;
       } finally {
         state.offlineTodoSyncing = false;
-        saveOfflineSnapshotSoon();
-        const remaining = await pendingOfflineTodoOpsForCurrentUser().catch(() => []);
+        // An idle poll must not rewrite the entire offline snapshot. A real
+        // sync can change the queue, so read the status again only then.
+        if (attempted) saveOfflineSnapshotSoon();
+        if (!queueStatus || queueStatus.userId !== state.user?.id) queueStatus = await offlineTodoQueueStatus();
+        const remaining = queueStatus.items.filter(item => !item.conflict);
         if (remaining.length && navigator.onLine) {
           if (retryNeeded) offlineTodoRetryDelayMs = Math.min(60_000, Math.max(1_500, offlineTodoRetryDelayMs * 2));
           scheduleOfflineTodoRetry(offlineTodoRetryDelayFor(remaining));
@@ -9362,7 +9415,7 @@ async function flushOfflineTodoQueue() {
           clearOfflineTodoRetry();
           offlineTodoRetryDelayMs = 1_500;
         }
-        await updateOfflineSyncNotice();
+        await updateOfflineSyncNotice(queueStatus);
       }
     }
 
@@ -9462,6 +9515,9 @@ async function api(path, options = {}) {
         const error = new Error(data?.error || "Napaka pri povezavi.");
         error.status = response.status;
         error.code = String(data?.code || "");
+        if (error.code === "group_date_confirmation") error.dateConfirmation = data.dateConfirmation;
+        error.photoId = String(data?.photoId || "");
+        error.offset = data?.offset;
         error.lock = data?.lock || null;
         error.retryAfterMs = Number(data?.retryAfterMs || 0);
         throw error;
@@ -9769,6 +9825,8 @@ let loggedInHistoryExitInProgress = false;
 let loggedInHistoryExitPromptOpen = false;
 let modalScrollLockY = 0;
 const modalHistoryTokens = new WeakMap();
+const modalOpenOrder = new Set();
+const nativeShowModal = HTMLDialogElement.prototype.showModal;
 
 function syncModalPageScrollLock() {
       const hasOpenModal = Boolean(document.querySelector("dialog[open]"));
@@ -9805,15 +9863,20 @@ function modalHistoryState(dialogId, token) {
       return { ...current, [modalHistoryStateKey]: { dialogId, token } };
     }
 
-function registerOpenModalHistory(dialog) {
+function registerOpenModalHistory(dialog, previous) {
       if (!dialog?.open || modalHistoryTokens.has(dialog) || !state.token || !state.user) return;
       const token = `${dialog.id || "modal"}-${Date.now()}-${++modalHistorySequence}`;
+      const previousToken = previous && modalHistoryTokens.get(previous);
+      const replace = previousToken && history.state?.[modalHistoryStateKey]?.token === previousToken;
       try {
+        if (replace) history.replaceState(modalHistoryState(dialog.id, token), "", location.href);
+        else history.pushState(modalHistoryState(dialog.id, token), "", location.href);
         modalHistoryTokens.set(dialog, token);
-        history.pushState(modalHistoryState(dialog.id, token), "", location.href);
       } catch {
-        modalHistoryTokens.delete(dialog);
+        // Even when the browser throttles replaceState, keep the same Back slot.
+        if (replace) modalHistoryTokens.set(dialog, previousToken);
       }
+      if (replace) modalHistoryTokens.delete(previous);
     }
 
 function unregisterClosedModalHistory(dialog) {
@@ -9831,7 +9894,7 @@ function closeOpenModalFromBack(event) {
         modalHistoryIgnoreNextPopstate = false;
         return true;
       }
-      const dialog = [...document.querySelectorAll("dialog[open]")].at(-1);
+      const dialog = topmostOpenDialog();
       const token = dialog ? modalHistoryTokens.get(dialog) : "";
       if (!token || event.state?.[modalHistoryStateKey]?.token === token) return false;
       modalHistoryClosingFromBack = true;
@@ -9878,14 +9941,19 @@ async function confirmLoggedInHistoryExit() {
       history.go(-2);
     }
 
+// Build the next editor while the previous one is still visible. Swap both
+// in one turn, with the same Back slot and one continuous page scroll lock.
+function showEditorModal(dialog, previous = null) {
+      if (dialog.open) return;
+      nativeShowModal.call(dialog);
+      modalOpenOrder.add(dialog);
+      registerOpenModalHistory(dialog, previous);
+      if (previous?.open && previous !== dialog) previous.close();
+      syncModalPageScrollLock();
+    }
+
 function initializeModalBackNavigation() {
-      const nativeShowModal = HTMLDialogElement.prototype.showModal;
-      HTMLDialogElement.prototype.showModal = function (...args) {
-        const result = nativeShowModal.apply(this, args);
-        registerOpenModalHistory(this);
-        syncModalPageScrollLock();
-        return result;
-      };
+      HTMLDialogElement.prototype.showModal = function () { showEditorModal(this); };
       document.querySelectorAll("dialog").forEach((dialog) => {
         dialog.addEventListener("click", (event) => {
           if (event.target !== dialog || !dialog.open || todoDialogSaveInFlight || state.dayTimelineSaving) return;
@@ -9893,6 +9961,8 @@ function initializeModalBackNavigation() {
           dialog.close();
         });
         dialog.addEventListener("close", () => {
+          if (dialog.open) return;
+          modalOpenOrder.delete(dialog);
           unregisterClosedModalHistory(dialog);
           syncModalPageScrollLock();
         });
@@ -9903,8 +9973,8 @@ function initializeModalBackNavigation() {
 let appNoticeTimer = 0;
 
 function topmostOpenDialog() {
-      const dialogs = [...document.querySelectorAll("dialog[open]")];
-      return dialogs.length ? dialogs[dialogs.length - 1] : null;
+      // DOM order is not the top-layer order (e.g. absence above the day).
+      return [...modalOpenOrder].reverse().find(dialog => dialog.open) || null;
     }
 
 function closeModalNotices() {
@@ -10393,8 +10463,9 @@ function isImportedTodo(todo) {
       return Boolean(todo?.imported);
     }
 
-function calendarTodos({ includeArchived = false, workerIds = state.calendarWorkerIds } = {}) {
-      const todos = uniqueTodosByEventId(contextTodos()).filter((todo) => !isImportedTodo(todo) && (includeArchived || !todo.archivedAt) && calendarWorkerMatchesIds(todo, workerIds));
+function calendarTodos({ includeArchived = false, workerIds = state.calendarWorkerIds, locateEventId = null } = {}) {
+      const todos = uniqueTodosByEventId(contextTodos()).filter(todo => !isImportedTodo(todo) && (includeArchived || !todo.archivedAt)
+        && (calendarWorkerMatchesIds(todo, workerIds) || todoEventId(todo) === locateEventId));
       return [...taskGroupUi.projectCalendarTodos(todos), ...calendarAbsences(workerIds)];
     }
 
@@ -10416,7 +10487,7 @@ const taskDragActions = createTaskDragActions();
 const monthDayOrder = createMonthDayOrder();
 /* @indus-module:calendar-dates */
 /* @indus-module:editor/absences */
-const absenceUi = createAbsenceUi({ $, state, api, render, escapeHtml, showNotice, showAppConfirm, dateKey, activeWorkerId, closeModalBeforeTransition, openDayTimeline });
+const absenceUi = createAbsenceUi({ $, state, api, render, escapeHtml, showNotice, showAppConfirm, dateKey, activeWorkerId, showEditorModal, openDayTimeline });
 function calendarAbsences(workerIds = state.calendarWorkerIds) {
       return (state.absences || []).filter(item => isAdminView() || Absences.canView(item, { id: activeWorkerId(), role: "worker" }))
         .map(item => Absences.calendarItem(item)).filter(todo => calendarWorkerMatchesIds(todo, workerIds));
@@ -10651,15 +10722,6 @@ function capitalizeTodoText(value) {
       return text.replace(/^(\s*)(\p{L})/u, (_, leading, letter) => `${leading}${letter.toLocaleUpperCase("sl-SI")}`);
     }
 
-function renderAdvancePhotos() {
-      $("advancePhotoList").innerHTML = state.advancePhotos.map((photo) => {
-        const localImageDraft = !isPdfAttachment(photo) && !isVideoAttachment(photo) && /^data:image\//i.test(String(photo.data || ""));
-        const preview = localImageDraft
-          ? `<span class="todo-form-attachment-thumb"><img src="${escapeHtml(attachmentSource(photo))}" alt=""></span>`
-          : attachmentSymbolMarkup(photo);
-        return `<div class="todo-form-photo-row"><button class="todo-form-attachment-preview advance-photo-preview" type="button" data-photo-id="${escapeHtml(photo.id)}">${preview}<span>${escapeHtml(attachmentDisplayName(photo))}</span></button><input class="todo-form-photo-comment" type="text" maxlength="500" data-advance-photo-comment-id="${escapeHtml(photo.id)}" placeholder="Komentar priloge" value="${escapeHtml(photo.comment || "")}"><button class="danger remove-advance-photo" type="button" data-photo-id="${escapeHtml(photo.id)}">Odstrani</button></div>`;
-      }).join("");
-    }
 
 function financialEntryPermission(entry) {
       if (state.user?.role === "boss") return { allowed: true, reason: "" };
@@ -10708,6 +10770,10 @@ function openAdvanceDialog(mode = "advance", entry = null) {
     }
 
 async function saveAdvanceFromDialog() {
+      if (state.advanceSaving) return;
+      if (state.advancePhotos.some(photo => photo.uploading || photo.uploadError)) {
+        return showFormValidationError($("advanceForm"), "Počakaj na nalaganje dokazil. Neuspešen prenos ponovi ali odstrani dokazilo.", $("advancePhotoList"));
+      }
       if (!calculationFields.validate($("advanceForm"))) return;
       const purchase = state.financialEntryMode === "purchase";
       const amount = Number(String($("advanceAmount").value || "").replace(",", "."));
@@ -10721,10 +10787,25 @@ async function saveAdvanceFromDialog() {
       const root = purchase ? "/api/personal-purchases" : "/api/advances";
       const endpoint = state.financialEntryId ? `${root}/${encodeURIComponent(state.financialEntryId)}` : root;
       const method = state.financialEntryId ? "PUT" : "POST";
-      const data = await api(endpoint, { method, body: JSON.stringify({ person: workerId, date, amount, reason, projectTodoId: purchase ? "" : $("advanceProject").value, photos: state.advancePhotos }) });
-      if (purchase) state.personalPurchases = data.purchases || state.personalPurchases;
-      else state.advances = data.advances || state.advances;
-      $("advanceDialog").close(); await loadAll(); renderBillingView();
+      const photos = state.advancePhotos;
+      state.advanceSaving = true;
+      $("advanceForm").querySelector(".modal-body").inert = true;
+      $("saveAdvance").disabled = true;
+      try {
+        const data = await api(endpoint, { method, body: JSON.stringify({ person: workerId, date, amount, reason, projectTodoId: purchase ? "" : $("advanceProject").value, photos }) });
+        markTodoDialogAttachmentsSaved(photos);
+        if (purchase) state.personalPurchases = data.purchases || state.personalPurchases;
+        else state.advances = data.advances || state.advances;
+        if (state.advancePhotos === photos) $("advanceDialog").close();
+      } catch (error) {
+        showUnavailableAttachment(error, photos);
+        throw error;
+      } finally {
+        state.advanceSaving = false;
+        $("advanceForm").querySelector(".modal-body").inert = false;
+        $("saveAdvance").disabled = false;
+      }
+      await loadAll(); renderBillingView();
     }
 
 async function saveClientToServer(client) {
@@ -11129,6 +11210,7 @@ function appendMonthMultiDayLanes(day, key, weekIndex, layout) {
           const urgency = taskUrgencyLabel(todo);
           item.className = `day-multiday-event todo-status-color ${todoStatusClass(todo.status)} ${todo._taskGroup ? "task-group-cal" : ""} ${todoAssigneeIds(todo).length > 1 ? 'multi-assignee' : ''} ${urgency ? 'urgent' : ''} ${todoChangeNotice(todo) ? 'has-change-notice' : ''} ${actualStart ? 'is-span-start' : 'is-span-continuation'} ${actualEnd ? 'is-span-end' : ''}`;
           if (todo._taskGroup) item.dataset.calendarGroupId = todo.groupId;
+          else if (!todo._absence) item.dataset.calendarEventId = todoEventId(todo);
           const title = todo.title || 'Brez naslova';
           const client = todo._absence || todo._taskGroup ? "" : todoClientCalendarName(todo);
           item.title = client ? client + " – " + title : title;
@@ -11496,6 +11578,7 @@ function createMonthTodoCard(todo) {
       const urgency = taskUrgencyLabel(todo);
       item.className = `day-todo todo-status-color ${todoStatusClass(todo.status)} ${todoAssigneeIds(todo).length > 1 ? 'multi-assignee' : ''} ${todo.done ? 'done' : ''} ${urgency ? 'urgent' : ''} ${changeNotice ? 'has-change-notice' : ''} ${settlementIndicators ? 'has-settlements' : ''}`;
       if (todo._taskGroup) item.dataset.calendarGroupId = todo.groupId;
+      else if (!todo._absence) item.dataset.calendarEventId = todoEventId(todo);
       const time = todo.start && todo.end ? `<span class="day-todo-time-part">${escapeHtml(todo.start)}&ndash;</span><wbr><span class="day-todo-time-part">${escapeHtml(todo.end)}</span>` : '';
       if (time) item.classList.add('month-timed');
       const client = todo._absence || todo._taskGroup ? '' : todoClientCalendarName(todo, 'Brez stranke');
@@ -11510,7 +11593,7 @@ function createMonthTodoCard(todo) {
       return item;
     }
 
-function renderMonth() {
+function renderMonth({ locateEventId = null, locateGroupId = null } = {}) {
       renderCalendarWorkerFilter();
       const calendar = $('calendar');
       if (monthTodoPointerDrag?.item.closest("#calendar")) clearMonthTodoPointerDrag();
@@ -11521,13 +11604,22 @@ function renderMonth() {
       // Only dated groups have a calendar card. Members of an undated group
       // still need their own cards on the dates they are scheduled.
       const groupedEvents = new Set((state.taskGroups || []).filter(group => group.date).flatMap(group => group.eventIds));
-      const todos = calendarTodos().filter(todo => {
+      // The magnifier can reveal a single hit from the current work context
+      // for this render, without changing any saved display filters.
+      const todos = calendarTodos({ locateEventId }).filter(todo => {
         if (todo._absence) return true;
         if (TaskGroups.active(todo) && groupedEvents.has(todoEventId(todo))) return false;
+        if (todoEventId(todo) === locateEventId) return true;
         return PlanningCalendar.eligible(todo) && !todo.done
           ? state.showOrdinaryCalendarTodos : state.showCompletedCalendarTodos;
       });
-      if (state.showOrdinaryCalendarTodos) todos.push(...taskGroupUi.calendarCards(state.calendarWorkerIds));
+      if (state.showOrdinaryCalendarTodos || locateGroupId) {
+        for (const card of taskGroupUi.calendarCards(state.calendarWorkerIds, locateGroupId)) {
+          if (card.groupId === locateGroupId) card._locateMemberId = locateEventId;
+          else if (!state.showOrdinaryCalendarTodos) continue;
+          todos.push(card);
+        }
+      }
       const todayDate = new Date();
       const today = dateKey(todayDate);
       monthRenderedToday = today;
@@ -11562,7 +11654,8 @@ function renderMonth() {
         const day = document.createElement('div');
         day.className = 'day';
         day.dataset.date = key;
-        const dayTodos = todos.filter(todo => todoOccursOnDate(todo, key) && !multiDayLayout.todoIds.has(todo.id) && !monthlyHiddenTodoStatusIds.has(todo.status)).sort(calendarDayTodoSort);
+        const dayTodos = todos.filter(todo => todoOccursOnDate(todo, key) && !multiDayLayout.todoIds.has(todo.id)
+          && (!monthlyHiddenTodoStatusIds.has(todo.status) || todoEventId(todo) === locateEventId)).sort(calendarDayTodoSort);
         if (holiday) day.classList.add('is-work-free-holiday');
         if (dayDate.getMonth() !== month) day.classList.add('other');
         if (key === today) day.classList.add('today');
@@ -11601,9 +11694,22 @@ function renderMonth() {
         add.type = 'button';
         add.textContent = '+';
         add.title = isAdminView() ? 'Dodaj opravilo' : `Dodaj opravilo za ${activeWorker()?.name || 'delavca'}`;
-        add.addEventListener('click', () => openTodoDialog({
-          date: key, _adminCreate: isAdminView(), _monthGroupDate: key
-        }).catch(error => showNotice(error.message)));
+        add.addEventListener('click', async () => {
+          if (add.hasAttribute("aria-busy")) return;
+          const loading = setTimeout(() => {
+            add.setAttribute("aria-busy", "true");
+            add.setAttribute("aria-label", "Preverjam osnutek …");
+          }, 150);
+          try {
+            await openTodoDialog({ date: key, _adminCreate: isAdminView(), _monthGroupDate: key });
+          } catch (error) {
+            showNotice(error.message);
+          } finally {
+            clearTimeout(loading);
+            add.removeAttribute("aria-busy");
+            add.removeAttribute("aria-label");
+          }
+        });
         head.appendChild(add);
         day.appendChild(head);
         const singleUntimed = document.createElement('div');
@@ -11735,37 +11841,6 @@ function dayTimelineTodos() {
       });
     }
 
-function firstFreeDayTimelineSlot(date) {
-      const intervals = calendarTodos({ workerIds: state.dayTimelineWorkerFilter ? state.dayTimelineWorkerFilter.ids : state.calendarWorkerIds })
-        .filter((todo) => todo.date === date && todo.start && todo.end)
-        .map((todo) => {
-          const start = dayTimelineMinutes(todo.start);
-          const end = dayTimelineMinutes(todo.end);
-          return {
-            start: start === null ? null : Math.round(start / 15) * 15,
-            end: end === null ? null : Math.round(end / 15) * 15
-          };
-        })
-        .filter((item) => item.start !== null && item.end !== null);
-      for (let start = 5 * 60; start <= 22 * 60 + 45; start += 15) {
-        const end = start + 60;
-        if (!intervals.some((item) => item.start < end && item.end > start)) {
-          return { start: dayTimelineTime(start), end: dayTimelineTime(end) };
-        }
-      }
-      return { start: "05:00", end: "06:00" };
-    }
-
-function isDayTimelineHoursWarning(todo) {
-      const warning = state.dayTimelineHoursWarning;
-      return Boolean(todo?.hoursNeedsReview || (warning && (warning.todoId === todo.id || (warning.assignmentGroupId && warning.assignmentGroupId === todo.assignmentGroupId))));
-    }
-
-function resolveDayTimelineHoursWarning(todo) {
-      if (!isDayTimelineHoursWarning(todo)) return;
-      state.dayTimelineHoursPendingSourceId = state.dayTimelineHoursWarning?.sourceId || state.dayTimelineHoursPendingSourceId;
-      state.dayTimelineHoursWarning = null;
-    }
 
 function saveDayTimelineDraft(todo, start, end, date) {
       const targetDate = String(date || todo.date || "");
@@ -11786,9 +11861,6 @@ function saveDayTimelineDraft(todo, start, end, date) {
           baseUpdatedAt: String(todo.updatedAt || "")
         });
       }
-      // A missing-hours warning is resolved only after the user actually
-      // changes a time slot. Merely opening the timeline must not dismiss it.
-      if (changed) resolveDayTimelineHoursWarning(todo);
     }
 
 async function saveDayTimelineDrafts({ announce = true, closeAfterSave = false } = {}) {
@@ -11800,7 +11872,6 @@ async function saveDayTimelineDrafts({ announce = true, closeAfterSave = false }
       const day = state.dayTimelineDate;
       const sessionId = state.dayTimelineSessionId;
       const submittedDrafts = new Map(state.dayTimelineDrafts);
-      const pendingHoursSourceId = state.dayTimelineHoursPendingSourceId;
       const sameView = () => $("dayTimelineDialog").open && state.dayTimelineSessionId === sessionId;
       const items = [...submittedDrafts.entries()].map(([id, draft]) => ({
         id,
@@ -11825,10 +11896,6 @@ async function saveDayTimelineDrafts({ announce = true, closeAfterSave = false }
         submittedDrafts.forEach((draft, id) => {
           if (state.dayTimelineDrafts.get(id) === draft) state.dayTimelineDrafts.delete(id);
         });
-        if (sameView() && pendingHoursSourceId) {
-          state.dayTimelineHoursResolvedSourceId = pendingHoursSourceId;
-          state.dayTimelineHoursPendingSourceId = "";
-        }
         refreshClientList();
         render();
         if ($("dayTimelineDialog").open && state.dayTimelineDate === day) renderDayTimeline();
@@ -11903,9 +11970,7 @@ async function openTodoFromDayTimeline(todo) {
         if (!$("dayTimelineDialog").open || state.dayTimelineSessionId !== sessionId) return;
         todo = state.todos.find((item) => item.id === todo.id) || todo;
       }
-      rememberDayTimelineEditorReturn();
-      await closeModalBeforeTransition($("dayTimelineDialog"));
-      await openTodoDialog(todo);
+      await openTodoDialog(todo, { previous: $("dayTimelineDialog") });
     }
 async function openNewTodoFromDayTimeline(clientY) {
       if (state.dayTimelineSaving || state.dayTimelineDrafts.size) {
@@ -11916,14 +11981,12 @@ async function openNewTodoFromDayTimeline(clientY) {
       const clickedMinute = (clientY - timelineRect.top) / state.dayTimelineMinuteHeight;
       const startMinute = Math.max(0, Math.min(1380, Math.floor(clickedMinute / 15) * 15));
       const endMinute = startMinute + 60;
-      rememberDayTimelineEditorReturn();
-      await closeModalBeforeTransition($("dayTimelineDialog"));
       await openTodoDialog({
         date: state.dayTimelineDate,
         start: dayTimelineTime(startMinute),
         end: dayTimelineTime(endMinute),
         _adminCreate: isAdminView()
-      });
+      }, { previous: $("dayTimelineDialog") });
     }
 
 function clearDayAllDayDropPreview(interaction = state.dayTimelineAllDayInteraction) {
@@ -12242,7 +12305,7 @@ function renderDayTimeline() {
         title.className = "day-timeline-event-title";
         title.textContent = todo.title;
         if (todo._taskGroup) title.insertAdjacentHTML("afterbegin", taskActionIcons.group);
-        if (isDayTimelineHoursWarning(todo)) {
+        if (todo.hoursNeedsReview) {
           const warning = document.createElement("span");
           warning.className = "day-hours-warning";
           warning.textContent = "!";
@@ -12380,8 +12443,8 @@ function fitDayTimeline() {
       scroll.scrollTop = $("dayTimeline").offsetTop + (hours === 24 ? 0 : 5 * 60 * state.dayTimelineMinuteHeight);
     }
 
-function openDayTimeline(date, { includeArchived = false, viewSnapshot = null, workerFilter = null } = {}) {
-      if (viewSnapshot && modalHistoryIgnoreNextPopstate) {
+function openDayTimeline(date, { includeArchived = false, viewSnapshot = null, workerFilter = null, previous = null } = {}) {
+      if (viewSnapshot && !previous && modalHistoryIgnoreNextPopstate) {
         void waitForModalHistoryTraversal().then(() => {
           if (!document.querySelector("dialog[open]")) openDayTimeline(date, { includeArchived, viewSnapshot, workerFilter });
         });
@@ -12404,7 +12467,7 @@ function openDayTimeline(date, { includeArchived = false, viewSnapshot = null, w
       state.dayTimelinePointers.clear();
       state.dayTimelineGesture = null;
       renderDayTimeline();
-      if (!dialog.open) dialog.showModal();
+      showEditorModal(dialog, previous);
       requestAnimationFrame(() => {
         if (!dialog.open || state.dayTimelineSessionId !== sessionId) return;
         const scroll = $("dayTimelineScroll");
@@ -14300,7 +14363,7 @@ function handleClientSearchInput() {
       clientSearchRenderTimer = window.setTimeout(renderSearch, 120);
     }
 
-function clearClientSearchAndRestoreView() {
+function clearClientSearchAndRestoreView({ restoreView = true } = {}) {
       window.clearTimeout(clientSearchRenderTimer);
       const previous = state.searchReturnState;
       $("clientSearch").value = "";
@@ -14312,7 +14375,7 @@ function clearClientSearchAndRestoreView() {
       state.reportClient = previous.reportClient;
       state.reportClientId = previous.reportClientId;
       $("reportClient").value = previous.reportQuery ?? previous.reportClient ?? "";
-      setView(previous.view);
+      if (restoreView) setView(previous.view);
     }
 
 function syncSearchPanelStickyOffset() {
@@ -14420,16 +14483,14 @@ function renderSearchContent() {
               ${taskActionIcons.group}<strong>${escapeHtml(group.title)}</strong>
               <span class="todo-meta">${escapeHtml([urgency || "Skupina", todoDateTimeLabel(group)].filter(Boolean).join(" · "))}</span>
             </button>
-            <button class="search-result-locate icon-btn" type="button" title="Pokaži v seznamu" aria-label="Pokaži skupino v seznamu: ${escapeHtml(group.title)}">${taskActionIcons.locate}</button>
+            <button class="search-result-locate icon-btn" type="button">${taskActionIcons.locate}</button>
           </div>`;
         const openGroup = section.querySelector(".search-result-open");
         addSearchResultWorkers(openGroup, openGroup, card);
         openGroup.onclick = () => {
           taskGroupUi.open(group.id);
         };
-        section.querySelector(".search-result-locate").onclick = () => {
-          clearClientSearchAndRestoreView(); taskGroupUi.reveal(group.id);
-        };
+        bindSearchLocate(section, group, null);
         const children = document.createElement("div");
         children.className = "search-task-group-members";
         section.appendChild(children); panel.appendChild(section);
@@ -14443,7 +14504,7 @@ function renderSearchContent() {
         item.className = "result";
         item.innerHTML = `
           <button class="search-result-open" type="button" aria-label="Odpri opravilo: ${escapeHtml(todo.title || "Brez naslova")}"></button>
-          <button class="search-result-locate icon-btn" type="button" title="Pokaži v seznamu" aria-label="Pokaži v seznamu: ${escapeHtml(todo.title || "Brez naslova")}">
+          <button class="search-result-locate icon-btn" type="button">
             ${taskActionIcons.locate}
           </button>
         `;
@@ -14470,11 +14531,8 @@ function renderSearchContent() {
           if (Date.now() - lastMonthTodoDragAt < 450) { event.preventDefault(); event.stopPropagation(); return; }
           openTodoDialog(todo);
         });
-        item.querySelector(".search-result-locate").addEventListener("click", () => {
-          clearClientSearchAndRestoreView();
-          revealTodoFromSearch(todo);
-        });
         const group = TaskGroups.active(todo) && groupByEvent.get(todoEventId(todo));
+        bindSearchLocate(item, group, schedule);
         if (group) groupResult(group).appendChild(item);
         else standalone.push(item);
       });
@@ -14491,16 +14549,56 @@ window.addEventListener("resize", () => {
       if ($("clientSearch")?.value.trim()) syncSearchPanelStickyOffset();
     });
 
+function bindSearchLocate(row, group, schedule) {
+      const button = row.querySelector(".search-result-locate");
+      const folder = group?.date ? group : null;
+      const canLocateInMonth = isDateKey(folder?.date || schedule?.date)
+        && !schedule?.imported && !schedule?.archivedAt && !schedule?.trashedAt;
+      const where = state.view === "calendar" && canLocateInMonth ? "v koledarju" : "v seznamu";
+      button.title = "Pokaži " + where;
+      button.setAttribute("aria-label", `Pokaži ${schedule ? "" : "skupino "}${where}: ${(schedule || group).title || "Brez naslova"}`);
+      button.onclick = () => {
+        const inMonth = state.view === "calendar" && canLocateInMonth;
+        clearClientSearchAndRestoreView({ restoreView: !inMonth });
+        if (inMonth) {
+          revealMonthSearchResult(folder?.date || schedule.date, folder?.id, schedule && todoEventId(schedule));
+        } else if (schedule) revealTodoFromSearch(schedule);
+        else taskGroupUi.reveal(group.id);
+      };
+    }
+
+function revealMonthSearchResult(date, locateGroupId, locateEventId) {
+      const calendar = $("calendar");
+      const daySelector = `.day[data-date="${CSS.escape(date)}"]`;
+      if (!calendar.querySelector(daySelector)) {
+        state.current = parseDate(date);
+        state.calendarBrowseMonth = true;
+      }
+      renderMonth({ locateEventId, locateGroupId });
+      const day = calendar.querySelector(daySelector);
+      const group = locateGroupId && day?.querySelector(`[data-calendar-group-id="${CSS.escape(locateGroupId)}"]`);
+      if (locateEventId && group) taskGroupUi.expandMonthList(group.closest(".month-group"));
+      const target = locateEventId ? day?.querySelector(`[data-calendar-event-id="${CSS.escape(locateEventId)}"]`) : group;
+      // Wait until the weekly lanes have settled, including the expanded group.
+      requestAnimationFrame(() => {
+        if (state.view !== "calendar") return;
+        if (!target) return showNotice("Dogodka ni mogoče prikazati v koledarju.");
+        if (target.isConnected) focusTodoSearchResult(target, target);
+      });
+    }
+
 function focusTodoSearchResult(target, control) {
       window.clearTimeout(state.todoSearchHighlightTimer);
-      $("todoItems").querySelectorAll(".search-result-highlight").forEach(item => item.classList.remove("search-result-highlight"));
+      const clearHighlight = () => document.querySelectorAll("#calendar .search-result-highlight, #todoItems .search-result-highlight")
+        .forEach(item => item.classList.remove("search-result-highlight"));
+      clearHighlight();
       void target.offsetWidth;
       target.classList.add("search-result-highlight");
       state.todoSearchHighlightId = target.dataset.todoId;
-      target.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "center", inline: "nearest" });
+      target.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "center", inline: "center" });
       control?.focus({ preventScroll: true });
       state.todoSearchHighlightTimer = window.setTimeout(() => {
-        $("todoItems").querySelectorAll(".search-result-highlight").forEach(item => item.classList.remove("search-result-highlight"));
+        clearHighlight();
         state.todoSearchHighlightId = "";
         state.todoSearchHighlightTimer = null;
       }, 3400);
@@ -14517,8 +14615,8 @@ function revealTodoFromSearch(todo) {
         renderTodos();
       }
       requestAnimationFrame(() => {
-        const target = [...document.querySelectorAll("#todoItems .todo-item")]
-          .find((item) => item.dataset.todoId === todo.id);
+        const matches = [...document.querySelectorAll(`#todoItems .todo-item[data-todo-id="${CSS.escape(todo.id)}"]`)];
+        const target = matches.find(item => !item.dataset.todoOrderingReference) || matches[0];
         if (!target) {
           showNotice("Opravilo v trenutnem prikazu ni vidno. Odpri ga neposredno iz iskalnika.");
           return;
@@ -15500,30 +15598,6 @@ $("closeAdvanceDialog").addEventListener("click", () => $("advanceDialog").close
 $("cancelAdvanceDialog").addEventListener("click", () => $("advanceDialog").close());
 $("advanceProjectSearch").addEventListener("input", renderAdvanceProjects);
 $("advanceForm").addEventListener("submit", (event) => { event.preventDefault(); saveAdvanceFromDialog().catch((error) => showFormValidationError($("advanceForm"), error.message || "Vnosa ni bilo mogoče shraniti.")); });
-async function handleAdvanceAttachments(event) {
-      try {
-        const files = [...event.target.files].slice(0, Math.max(0, 8 - state.advancePhotos.length));
-        for (const file of files) {
-          const attachment = await todoAttachmentFromFile(file);
-          if (todoAttachmentsDataLength(state.advancePhotos) + String(attachment.data || "").length > 4_800_000) throw new Error("Priloge so skupaj prevelike.");
-          state.advancePhotos.push(attachment);
-        }
-        renderAdvancePhotos();
-      } catch (error) { showNotice(error.message); } finally { event.target.value = ""; }
-    }
-["advancePhotoInput", "advanceCameraInput", "advancePdfInput"].forEach((id) => $(id).addEventListener("change", handleAdvanceAttachments));
-$("advancePhotoList").addEventListener("click", (event) => {
-      const remove = event.target.closest(".remove-advance-photo");
-      if (remove) { state.advancePhotos = state.advancePhotos.filter((photo) => photo.id !== remove.dataset.photoId); renderAdvancePhotos(); return; }
-      const preview = event.target.closest(".advance-photo-preview");
-      if (preview) { const photo = state.advancePhotos.find((item) => item.id === preview.dataset.photoId); if (photo) openAttachmentPreview(photo); }
-    });
-$("advancePhotoList").addEventListener("input", (event) => {
-      const input = event.target.closest("[data-advance-photo-comment-id]");
-      if (!input) return;
-      const photo = state.advancePhotos.find((item) => item.id === input.dataset.advancePhotoCommentId);
-      if (photo) photo.comment = input.value.slice(0, 500);
-    });
 $("clientsMenuBtn").addEventListener("click", () => {
       setView("clients");
       $("toolsMenu").open = false;
@@ -15534,9 +15608,7 @@ const modalActionMirrors = [
       ["todoFooterDelete", "deleteTodoFromDialog"],
       ["todoFooterDuplicate", "duplicateTodoFromDialog"],
       ["todoFooterWriteHours", "writeHoursFromTodo"],
-      ["todoFooterClose", "closeTodoDialog"],
-      ["photoEditorFooterClose", "photoEditorClose"],
-      ["photoEditorFooterSave", "photoEditorSave"]
+      ["todoFooterClose", "closeTodoDialog"]
     ];
 installTaskDialogBindings1();
 
@@ -15718,15 +15790,6 @@ $("dayTimelineDialog").addEventListener("close", () => {
       // X discards unsent drafts, but cannot cancel an already submitted write.
       // Retain that snapshot until success so a failed request can be retried.
       if (!state.dayTimelineSaving) state.dayTimelineDrafts.clear();
-      // Only a successfully saved correction may continue into completion.
-      const hoursSourceId = state.dayTimelineHoursResolvedSourceId;
-      state.dayTimelineHoursWarning = null;
-      state.dayTimelineHoursPendingSourceId = "";
-      state.dayTimelineHoursResolvedSourceId = "";
-      if (hoursSourceId) {
-        state.todoHoursCompletionSourceId = hoursSourceId;
-        openProjectCompletionDialog(hoursSourceId);
-      }
     });
 document.addEventListener("pointermove", updateMonthTodoPointerDrag, { passive: false });
 document.addEventListener("pointerup", finishMonthTodoPointerDrag, { passive: false });
@@ -15762,6 +15825,7 @@ $("restoreBackupFile").addEventListener("change", (event) => {
     });
 installTaskCloseBindings1();
 
+installPhotoEditor();
 installMediaPreviewBindings1();
 
 const attachmentPreviewBody = $("attachmentPreviewImage").closest(".attachment-preview-body");

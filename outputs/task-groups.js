@@ -41,7 +41,6 @@ const TaskGroups = (() => {
   }
   const endDate = item => item.date ? (item.endDate || item.date) : "";
   const sameDates = (a, b) => (a.date || "") === (b.date || "") && endDate(a) === endDate(b);
-  const followsDate = (member, todo, group) => member?.inheritDate ?? (!todo.date || sameDates(todo, group));
   function withGroupDate(todo, group) {
     if (!group?.date) return todo;
     // A timed task stays on one day. The group supplies dates, never hours.
@@ -52,33 +51,24 @@ const TaskGroups = (() => {
     return new Map((db.taskGroupMembers || []).map(member => [member.id, { member, group: groups.get(member.groupId) }]));
   }
   function effectiveTodo(todo, schedules) {
-    const schedule = active(todo) && schedules.get(eventId(todo));
-    return schedule?.group && followsDate(schedule.member, todo, schedule.group) ? withGroupDate(todo, schedule.group) : todo;
+    // Older memberships can still contain inheritDate:false. The dated
+    // group's calendar is authoritative, regardless of that legacy flag.
+    return active(todo) ? withGroupDate(todo, schedules.get(eventId(todo))?.group) : todo;
   }
   function calendarTodos(db) {
     const schedules = scheduleIndex(db);
     return (db.todos || []).map(todo => effectiveTodo(todo, schedules));
-  }
-  function freezeFollowers(db, { group, todos }) {
-    const byId = new Map(todos.map(todo => [eventId(todo), todo]));
-    db.taskGroupMembers = (db.taskGroupMembers || []).map(member => {
-      const todo = byId.get(member.id);
-      return member.groupId === group.id && member.inheritDate == null && todo
-        ? { ...member, inheritDate: followsDate(member, todo, group) } : member;
-    });
   }
   // Apply only after the task mutation has passed its edit and billing locks.
   function updateMembershipDate(db, previous, next, explicit = false) {
     if (!active(previous) || !active(next)) return;
     const schedules = scheduleIndex(db);
     const { member, group } = schedules.get(eventId(previous)) || {};
-    if (!group) return;
+    if (!group?.date) return;
     const effective = effectiveTodo(previous, schedules);
     if (sameDates(next, effective) || (!explicit && sameDates(next, previous))) return;
-    if (!group.date || !sameDates(next, withGroupDate(next, group))) {
+    if (!sameDates(next, withGroupDate(next, group))) {
       db.taskGroupMembers = db.taskGroupMembers.filter(item => item.id !== member.id);
-    } else if (member.inheritDate !== true) {
-      db.taskGroupMembers = db.taskGroupMembers.map(item => item.id === member.id ? { ...item, inheritDate: true } : item);
     }
   }
   function visible(db, user) {
@@ -90,7 +80,7 @@ const TaskGroups = (() => {
       const monthOrderIds = eventIds.filter(monthRank).sort((a, b) => monthRank(a) - monthRank(b));
       return {
         ...group, eventIds, ...(monthOrderIds.length ? { monthOrderIds } : {}),
-        dateFollowerIds: [...new Set(visibleTodos.filter(todo => followsDate(schedules.get(eventId(todo))?.member, todo, group)).map(eventId))]
+        dateFollowerIds: group.date ? eventIds : []
       };
     });
   }
@@ -127,6 +117,6 @@ const TaskGroups = (() => {
     });
   }
   return { eventId, eligible, active, idForCard, index, maySeeGroup, maySeeTodo, dissolveWarning, visible, clean, prune, card, exported, dateOk,
-    sameDates, followsDate, withGroupDate, scheduleIndex, effectiveTodo, calendarTodos, freezeFollowers, updateMembershipDate };
+    sameDates, withGroupDate, scheduleIndex, effectiveTodo, calendarTodos, updateMembershipDate };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = TaskGroups;

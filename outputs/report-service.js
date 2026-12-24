@@ -1,5 +1,6 @@
 "use strict";
 const PayrollTravel = require("./payroll-travel");
+const PayrollFinance = require("./payroll-finance");
 
 // report-service: explicit dependencies; factory creation has no I/O or UI effects.
 function createReportService({
@@ -49,49 +50,90 @@ function workerPayrollXlsxReport(db, workerId, rangeInput) {
     ? normalizePayroll(stored, db)
     : buildPayrollSnapshot(db, workerId, range);
   if (!payroll) return null;
-  const byId = (items = []) => new Map(items.map((item) => [String(item.id || ""), item]));
-  const debts = byId(db.debts || []);
-  const advances = (payroll.advanceIds || []).map((id) => debts.get(String(id))).filter(Boolean);
-  const receipts = (payroll.clientReceiptIds || []).map((id) => debts.get(String(id))).filter(Boolean);
-  const purchases = (payroll.personalPurchaseIds || []).map((id) => debts.get(String(id))).filter(Boolean);
+  const advances = PayrollFinance.category(payroll, "advance", db.debts);
+  const receipts = PayrollFinance.category(payroll, "clientReceipt", db.debts);
+  const purchases = PayrollFinance.category(payroll, "personalPurchase", db.debts);
   return { payroll, worker: db.users[workerId], range, advances, receipts, purchases };
 }
 
 function workerPayrollXlsxEntries(report) {
-  const detailRows = (report.payroll.lines || []).map((line) => ({
-    date: xlsxDateSerial(line.date), start: xlsxTimeSerial(line.start), end: xlsxTimeSerial(line.end),
-    hourlyRate: Number(line.hourlyRate || 0), ...PayrollTravel.parts(line),
-    client: line.client || "", title: line.title || "", status: line.status || ""
-  }));
+  const round = value => Number(value.toFixed(2));
+  const detailRows = (report.payroll.lines || []).map(line => {
+    const start = xlsxTimeSerial(line.start), end = xlsxTimeSerial(line.end);
+    const scheduled = start !== "" && end !== "" ? Math.round((end - start) * 1440) : null;
+    const minutes = Number(line.minutes ?? scheduled ?? 0);
+    const hourlyRate = Number(line.hourlyRate || 0);
+    const workAmount = Number(line.workAmount ?? round(minutes / 60 * hourlyRate));
+    return {
+      date: xlsxDateSerial(line.date), start, end, scheduled, minutes, workAmount,
+      hourlyRate, ...PayrollTravel.parts(line),
+      client: line.client || "", title: line.title || "", status: line.status || ""
+    };
+  });
   const financialRows = [
     ...report.advances.map((item) => ({ date: item.date, type: "Založeno", reason: item.reason || "", amount: Number(item.amount || 0), impact: Number(item.amount || 0) })),
     ...report.receipts.map((item) => ({ date: item.date, type: "Prejeta sredstva", reason: item.reason || "", amount: Number(item.amount || 0), impact: Number(item.amount || 0) })),
     ...report.purchases.map((item) => ({ date: item.date, type: "Osebni nakup", reason: item.reason || "", amount: Number(item.amount || 0), impact: -Number(item.amount || 0) })),
-    ...(report.payroll.payments || []).map((item) => ({ date: String(item.createdAt || "").slice(0, 10), type: "Že izplačano", reason: item.note || "", amount: Number(item.amount || 0), impact: -Number(item.amount || 0) }))
+    ...PayrollFinance.payments(report.payroll).map((item) => ({ date: item.date, type: "Že izplačano", reason: item.note || "", amount: Number(item.amount || 0), impact: -Number(item.amount || 0) }))
   ].sort((left, right) => String(left.date).localeCompare(String(right.date)) || left.type.localeCompare(right.type, "sl"));
   const entryLastRow = Math.max(2, detailRows.length + 1);
   const financialLastRow = Math.max(2, financialRows.length + 1);
+  // Include cached values for viewers that do not recalculate formulas.
+  const sum = key => round(detailRows.reduce((total, item) => total + item[key], 0));
+  const work = sum("workAmount"), business = sum("workerKmAmount"), commute = sum("commuteKmAmount");
+  const total = round(work + business + commute);
+  const financialTotal = type => round(financialRows.reduce((value, row) => value + (row.type === type ? row.amount : 0), 0));
+  const difference = round(financialRows.reduce((value, row) => value + row.impact, 0));
+  const financialSummary = (label, type) => [
+    { value: label, style: 4 },
+    { value: financialTotal(type), style: 7, formula: `SUMIF('Finančni vnosi'!B2:B${financialLastRow},"${type}",'Finančni vnosi'!D2:D${financialLastRow})` }
+  ];
+  const detailSummary = (label, units, col, amount, amountCol, moneyLabel = "EUR") => [
+    { value: label, style: 4 }, { value: units, style: 6, formula: `SUM('Vnosi'!${col}2:${col}${entryLastRow})` },
+    { value: moneyLabel, style: 4 }, { value: amount, style: 7, formula: `ROUND(SUM('Vnosi'!${amountCol}2:${amountCol}${entryLastRow}),2)` }
+  ];
   const summary = [
     [{ value: "OBRAČUN DELAVCA", style: 1 }, { value: "", style: 1 }, { value: "", style: 1 }],
     [{ value: "Delavec", style: 2 }, { value: report.worker.billing?.exportTitle || report.worker.name || report.worker.id, style: 3 }],
     [{ value: "Obdobje", style: 2 }, { value: `${report.range.from} – ${report.range.to}`, style: 3 }],
     [{ value: "Stanje", style: 2 }, { value: report.payroll.status === "paid" ? "Plačano" : report.payroll.status === "confirmed" ? "Potrjeno" : "V pripravi", style: 3 }],
-    [{ value: "Ure", style: 4 }, { value: "", style: 6, formula: `SUM('Vnosi'!D2:D${entryLastRow})` }, { value: "Delo", style: 4 }, { value: "", style: 7, formula: `SUM('Vnosi'!F2:F${entryLastRow})` }],
-    [{ value: "Prevoz na delo (do strank)", style: 4 }, { value: "", style: 6, formula: `SUM('Vnosi'!G2:G${entryLastRow})` }, { value: "EUR", style: 4 }, { value: "", style: 7, formula: `SUM('Vnosi'!I2:I${entryLastRow})` }],
-    [{ value: "Prevoz do podjetja", style: 4 }, { value: "", style: 6, formula: `SUM('Vnosi'!J2:J${entryLastRow})` }, { value: "EUR", style: 4 }, { value: "", style: 7, formula: `SUM('Vnosi'!L2:L${entryLastRow})` }],
-    [{ value: "Znesek skupaj", style: 8 }, { value: "", style: 9, formula: "D5+D6+D7" }],
-    [{ value: "Založeno", style: 4 }, { value: "", style: 7, formula: `SUMIF('Finančni vnosi'!B2:B${financialLastRow},"Založeno",'Finančni vnosi'!D2:D${financialLastRow})` }],
-    [{ value: "Prejeta sredstva", style: 4 }, { value: "", style: 7, formula: `SUMIF('Finančni vnosi'!B2:B${financialLastRow},"Prejeta sredstva",'Finančni vnosi'!D2:D${financialLastRow})` }],
-    [{ value: "Osebni nakupi", style: 4 }, { value: "", style: 7, formula: `SUMIF('Finančni vnosi'!B2:B${financialLastRow},"Osebni nakup",'Finančni vnosi'!D2:D${financialLastRow})` }],
-    [{ value: "Že izplačano", style: 4 }, { value: "", style: 7, formula: `SUMIF('Finančni vnosi'!B2:B${financialLastRow},"Že izplačano",'Finančni vnosi'!D2:D${financialLastRow})` }],
-    [{ value: "Razlika", style: 8 }, { value: "", style: 9, formula: "B9+B10-B11-B12" }],
-    [{ value: "Za izplačilo", style: 10 }, { value: "", style: 11, formula: "B8+B13" }]
+    detailSummary("Ure", sum("minutes") / 60, "D", work, "F", "Delo"),
+    detailSummary("Prevoz na delo (do strank)", sum("workerKm"), "G", business, "I"),
+    detailSummary("Prevoz do podjetja", sum("commuteKm"), "J", commute, "L"),
+    [{ value: "Znesek skupaj", style: 8 }, { value: total, style: 9, formula: "ROUND(D5+D6+D7,2)" }],
+    financialSummary("Založeno", "Založeno"),
+    financialSummary("Prejeta sredstva", "Prejeta sredstva"),
+    financialSummary("Osebni nakupi", "Osebni nakup"),
+    financialSummary("Že izplačano", "Že izplačano"),
+    [{ value: "Razlika", style: 8 }, { value: difference, style: 9, formula: "ROUND(B9+B10-B11-B12,2)" }],
+    [{ value: "Za izplačilo", style: 10 }, { value: round(total + difference), style: 11, formula: "ROUND(B8+B13,2)" }]
   ];
   const details = [["Datum", "Od", "Do", "Ure", "EUR/h", "Delo", "Do strank (km)", "Do strank (EUR/km)", "Do strank (EUR)", "Do podjetja (km)", "Do podjetja (EUR/km)", "Do podjetja (EUR)", "Prevoz skupaj", "Skupaj", "Stranka", "Ime opravila", "Status", "Zgodovinska razlika zaokroževanja"]]
     .concat(detailRows.map((line, index) => {
       const row = index + 2;
-      const rounding = Number((line.workerKmAmount - Number((line.workerKm * line.kmRate).toFixed(2))).toFixed(2));
-      return [line.date, line.start, line.end, { formula: `IF(OR(B${row}=\"\",C${row}=\"\"),0,(C${row}-B${row})*24)` }, line.hourlyRate, { formula: `D${row}*E${row}` }, line.workerKm, line.kmRate, { formula: `ROUND(G${row}*H${row},2)+R${row}` }, line.commuteKm, line.commuteKmRate, { formula: `ROUND(J${row}*K${row},2)` }, { formula: `I${row}+L${row}` }, { formula: `F${row}+M${row}` }, line.client, line.title, line.status, rounding];
+      // Only a normal timed row derives paid hours from clock times. A capped
+      // meal or a signed correction must use its recorded paid minutes instead.
+      const hours = line.minutes / 60;
+      const duration = line.scheduled === line.minutes
+        ? { value: hours, formula: `IF(OR(B${row}="",C${row}=""),0,ROUND((C${row}-B${row})*1440,0)/60)` }
+        : hours;
+      // Preserve actual booked cents (including rate-only corrections) until
+      // the user changes a quantity or a rate in the exported workbook.
+      const price = (qty, rate, originalQty, originalRate, amount) => ({
+        value: amount,
+        formula: `IF(AND(ROUND(${qty}${row},9)=ROUND(${originalQty},9),${rate}${row}=${originalRate}),${amount},ROUND(${qty}${row}*${rate}${row},2))`
+      });
+      const travel = round(line.workerKmAmount + line.commuteKmAmount);
+      const rounding = round(line.workerKmAmount - round(line.workerKm * line.kmRate));
+      return [
+        line.date, line.start, line.end, duration, line.hourlyRate,
+        price("D", "E", hours, line.hourlyRate, line.workAmount),
+        line.workerKm, line.kmRate, price("G", "H", line.workerKm, line.kmRate, line.workerKmAmount),
+        line.commuteKm, line.commuteKmRate, price("J", "K", line.commuteKm, line.commuteKmRate, line.commuteKmAmount),
+        { value: travel, formula: `ROUND(I${row}+L${row},2)` },
+        { value: round(line.workAmount + travel), formula: `ROUND(F${row}+M${row},2)` },
+        line.client, line.title, line.status, rounding
+      ];
     }));
   const finances = [["Datum", "Vrsta", "Opis", "Znesek", "Vpliv na izplačilo"]]
     .concat(financialRows.map((line) => [xlsxDateSerial(line.date), line.type, line.reason, line.amount, line.impact]));

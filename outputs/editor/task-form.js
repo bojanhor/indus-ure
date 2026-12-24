@@ -113,16 +113,12 @@ function invalidTodoForm(message, fieldOrId = "") {
       return showFormValidationError($("todoForm"), message, field);
     }
 
-function validateTodoHoursClient(todo) {
-      if (moduleValues.timeEntryStatusIds.has(todo.status) && todo.status !== "meal"
+function validateTodo(todo) {
+      const timeEntry = moduleValues.timeEntryStatusIds.has(todo.status);
+      if (timeEntry && todo.status !== "meal"
           && !String(todo.client || "").trim() && !String(todo.clientId || "").trim()) {
         return invalidTodoForm("Za vpis ur izberi stranko.", "todoFormClient");
       }
-      return true;
-    }
-
-function validateTodo(todo) {
-      if (!validateTodoHoursClient(todo)) return false;
       const materialEntry = todo.status === "material";
       const noteEntry = todo.status === "note";
       if (!materialEntry && !noteEntry && (!todo.id || Array.isArray(todo.assigneeIds)) && (!Array.isArray(todo.assigneeIds) || todo.assigneeIds.length === 0)) {
@@ -143,8 +139,11 @@ function validateTodo(todo) {
       if (todo.date && todo.endDate && todo.endDate < todo.date) {
         return invalidTodoForm("Datum do ne more biti pred datumom od.", "todoFormEndDate");
       }
-      if (Boolean(todo.start) !== Boolean(todo.end)) {
-        return invalidTodoForm("Vnesi obe uri: od in do.", todo.start ? "todoFormEnd" : "todoFormStart");
+      if (timeEntry && !todo.date) {
+        return invalidTodoForm("Za vpis ur izberi datum.", "todoFormDate");
+      }
+      if ((timeEntry || todo.start || todo.end) && (!todo.start || !todo.end)) {
+        return invalidTodoForm("Vnesi obe uri: od in do.", todo.start ? "todoFormQuickTimeEnd" : "todoFormQuickTimeStart");
       }
       if ((todo.start || todo.end) && !todo.date) {
         return invalidTodoForm("Za opravilo z uro vnesi tudi datum.", "todoFormDate");
@@ -152,11 +151,8 @@ function validateTodo(todo) {
       if (todo.start && todo.end && todo.endDate && todo.endDate !== todo.date) {
         return invalidTodoForm("Opravilo z uro je lahko samo za en dan. Za večdnevno opravilo pusti uri prazni.", "todoFormEndDate");
       }
-      if (["execution", "meal"].includes(todo.status) && (!todo.date || !todo.start || !todo.end)) {
-        return invalidTodoForm(todo.status === "meal" ? "Za malico vnesi datum ter uro od in do." : "Za zaključeno opravilo vnesi datum ter uro od in do.", !todo.date ? "todoFormDate" : (!todo.start ? "todoFormStart" : "todoFormEnd"));
-      }
       if (todo.start && todo.end <= todo.start) {
-        return invalidTodoForm("Ura do mora biti kasneje kot ura od.", "todoFormEnd");
+        return invalidTodoForm("Ura do mora biti kasneje kot ura od.", "todoFormQuickTimeEnd");
       }
       return true;
     }
@@ -226,7 +222,7 @@ function selectedTodoFormAssignees() {
         .map((input) => input.value);
     }
 
-function renderTodoFormAudit(todo) {
+function renderTodoFormAudit(todo, expanded = false) {
       const audit = $("todoFormAudit");
       const dialog = $("todoDialog");
       if (!todo.id || state.user?.role !== "boss") {
@@ -242,7 +238,7 @@ function renderTodoFormAudit(todo) {
       state.todoHistoryPreviewActive = previewing;
       dialog.classList.toggle("is-history-preview", previewing);
       const historyItems = (todo.history || [])
-        .slice(-5)
+        .slice(-20)
         .map((item) => `${escapeHtml(item.action)}: ${escapeHtml(item.byName || item.by)} (${formatDateTime(item.at)})`)
         .join("<br>");
       const snapshot = revision?.snapshot || {};
@@ -268,20 +264,57 @@ function renderTodoFormAudit(todo) {
         </div>` : '<p class="todo-meta">Prejšnje različice se začnejo hraniti ob naslednjem shranjevanju.</p>';
       audit.classList.remove("hidden");
       audit.innerHTML = `
-        <details class="todo-form-activity-history">
+        <details class="todo-form-activity-history" ${expanded ? "open" : ""}>
           <summary>
             <span>Dejavnost uporabnikov</span>
-            <span class="todo-form-activity-summary">${historyItems ? "Prikaži" : "Osnovni podatki"}</span>
+            <span class="todo-form-activity-summary">${historyItems || todo.historyDeferred ? "Prikaži" : "Osnovni podatki"}</span>
           </summary>
           <div class="todo-form-activity-content">
             <div>Dodal: <strong>${escapeHtml(todo.createdByName || "-")}</strong> (${formatDateTime(todo.createdAt)})</div>
             <div>Zadnja sprememba: <strong>${escapeHtml(todo.updatedByName || todo.createdByName || "-")}</strong> (${formatDateTime(todo.updatedAt || todo.createdAt)})</div>
             ${historyItems ? `<div class="todo-form-activity-events">${historyItems}</div>` : ""}
-            ${navigation}
+            ${todo.historyBefore ? '<button type="button" class="secondary" data-older-activity>Starejša dejavnost</button>' : ""}
+            ${todo.historyPaged ? '<button type="button" class="secondary" data-latest-activity>Najnovejša dejavnost</button>' : ""}
+            ${todo.historyDeferred ? "" : navigation}
             ${snapshotDetails}
+            <div role="status" data-activity-status></div>
           </div>
         </details>
       `;
+      const details = audit.querySelector("details");
+      const message = details.querySelector("[data-activity-status]");
+      let loading = false;
+      async function loadActivity(before = 0) {
+        if (loading || !details.open || !dialog.open) return;
+        loading = true;
+        message.textContent = "Nalagam zgodovino …";
+        const isCurrent = () => details.isConnected && dialog.open && $("todoFormId").value === todo.id
+          && state.todoHistoryLiveTodo === todo && state.user?.role === "boss";
+        try {
+          const query = new URLSearchParams();
+          if (before) query.set("before", before);
+          if (todo.updatedAt) query.set("version", todo.updatedAt);
+          const data = await api("/api/todos/" + encodeURIComponent(todo.id) + "/history?" + query, { cache: "no-store" });
+          if (!isCurrent()) return;
+          // Keep only one page, scoped to this editor. Never copy it into
+          // state.todos, the offline snapshot or a later write request.
+          const current = { ...todo, ...data, historyBefore: data.before, historyPaged: Boolean(before), historyDeferred: false };
+          state.todoHistoryLiveTodo = current;
+          renderTodoFormAudit(current, details.open);
+        } catch (error) {
+          if (!isCurrent()) return;
+          message.textContent = error.message || "Zgodovine ni mogoče naložiti.";
+          const retry = document.createElement("button");
+          retry.type = "button";
+          retry.className = "secondary";
+          retry.textContent = "Poskusi znova";
+          retry.onclick = () => loadActivity(before);
+          message.append(" ", retry);
+        } finally { loading = false; }
+      }
+      if (todo.historyDeferred) details.addEventListener("toggle", () => loadActivity());
+      details.querySelector("[data-older-activity]")?.addEventListener("click", () => loadActivity(todo.historyBefore));
+      details.querySelector("[data-latest-activity]")?.addEventListener("click", () => loadActivity());
     }
 
 function applyTodoChangeNoticeToForm(todo) {
@@ -338,7 +371,7 @@ function navigateTodoHistory(offset) {
       if (offset < 0) next = current < 0 ? revisions.length - 1 : Math.max(0, current - 1);
       else if (offset > 0) next = current < 0 ? -1 : current >= revisions.length - 1 ? -1 : current + 1;
       state.todoHistoryPreviewIndex = next;
-      renderTodoFormAudit(todo);
+      renderTodoFormAudit(todo, true);
     }
 
 function sourceProjectDetailsForTodo(todo = {}) {
@@ -414,7 +447,7 @@ function syncTodoFormDateRangeControls() {
       endDate.disabled = endDateLocked;
       $('setTodoFormEndDateToday').disabled = endDateLocked;
       $('advanceTodoFormEndDate').disabled = endDateLocked;
-      endDateField.classList.toggle('hidden', isMaterialEntry);
+      endDateField.classList.toggle('hidden', isTimeEntry || isMaterialEntry);
       endDateField.classList.toggle('date-range-locked', endDateLocked);
       renderTodoFormQuickTimePicker();
     }
@@ -834,7 +867,6 @@ function installTaskFormBindings1() {
     todoFormSelectedClient,
     syncTodoFormClientContacts,
     invalidTodoForm,
-    validateTodoHoursClient,
     validateTodo,
     setView,
     startTodoForDate,

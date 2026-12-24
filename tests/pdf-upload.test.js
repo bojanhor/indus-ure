@@ -24,6 +24,75 @@ async function login(app,userId){
  assert.equal(r.status,200); const cookie=r.headers.get("set-cookie").split(";",1)[0],data=await r.json();
  return {Cookie:cookie,"X-CSRF-Token":data.csrfToken};
 }
+test("same PDF in two sessions: independent grants, expiry extension, cancel, save, reopen and offline replay", { timeout: 30000 }, async t => {
+  const app = await startIsolatedTestApp();
+  t.after(() => app.stop());
+  const boss = await login(app, "bojan"), worker = await login(app, "ibro");
+  const upload = async (headers, draft = false) => {
+    const response = await fetch(app.baseUrl + "/api/todos/pdf", {
+      method: "POST", headers: { ...headers, "Content-Type": "application/pdf", ...(draft ? { "X-Indus-Attachment-Purpose": "draft" } : {}) },
+      body: "%PDF-1.4\nidentical\n%%EOF"
+    });
+    assert.equal(response.status, 201, await response.clone().text());
+    return (await response.json()).photo;
+  };
+  const change = (headers, photo, method) => fetch(app.baseUrl + photo.url + "/pending?uploadId=" + photo.uploadId, {
+    method, headers: { ...headers, "Content-Type": "application/json" }, body: "{}"
+  });
+  const save = (headers, body) => fetch(app.baseUrl + "/api/todos" + (body.id ? "/" + body.id : ""), {
+    method: body.id ? "PUT" : "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body)
+  });
+  const since = Date.now();
+  const [a, b] = await Promise.all([upload(boss), upload(worker, true)]);
+  assert.equal(a.attachmentId, b.attachmentId);
+  assert.ok(a.uploadId && b.uploadId && a.uploadId !== b.uploadId);
+  assert.ok(a.uploadExpiresAt < since + 86400000);
+  assert.ok(b.uploadExpiresAt >= since + 14 * 86400000);
+  for (const headers of [boss, worker]) {
+    const preview = await fetch(app.baseUrl + a.url, { headers });
+    assert.equal(preview.status, 200);
+    await preview.body.cancel();
+    const settings = await (await fetch(app.baseUrl + "/api/settings", { headers })).json();
+    assert.equal(settings.settings.pendingAttachments, undefined);
+  }
+  assert.equal((await change(worker, a, "POST")).status, 404);
+  assert.equal((await change(boss, b, "DELETE")).status, 404);
+  const extension = await change(boss, a, "POST");
+  assert.equal(extension.status, 200);
+  assert.ok((await extension.json()).expiresAt >= since + 14 * 86400000);
+  const duplicate = await upload(worker);
+  assert.equal((await fetch(app.baseUrl + b.url + "/pending", { method: "DELETE", headers: worker })).status, 404);
+  assert.equal((await change(worker, duplicate, "DELETE")).status, 200);
+  const body = { title: "Test ločenih prenosov", status: "open", assigneeIds: ["ibro"], photos: [{ ...b, comment: "Ibro" }] };
+  // An unrelated bad file rejects the entire write and cannot consume the valid lease.
+  const rejected = await save(worker, { ...body, photos: [b, a] });
+  assert.equal(rejected.status, 400);
+  const failure = await rejected.json();
+  assert.equal(failure.code, "ATTACHMENT_UNAVAILABLE");
+  assert.equal(failure.photoId, a.id);
+  const result = await save(worker, body);
+  assert.equal(result.status, 200, await result.clone().text());
+  const rows = (await result.json()).todos.filter(item => item.title === body.title);
+  assert.equal(rows.length, 1);
+  const [saved] = rows;
+  assert.equal(saved.photos[0].comment, "Ibro");
+  assert.equal(saved.photos[0].uploadId, undefined);
+  assert.equal((await change(worker, b, "POST")).status, 404);
+  // A reloaded request must keep the persisted reference while the boss is
+  // still uploading the same content. Replaying a committed save is safe.
+  const current = await (await fetch(app.baseUrl + "/api/todos/" + saved.id, { headers: worker })).json();
+  assert.equal(current.todo.photos[0].attachmentId, a.attachmentId);
+  const replay = await save(worker, { ...body, id: saved.id });
+  assert.equal(replay.status, 200, await replay.clone().text());
+  assert.equal((await change(boss, a, "POST")).status, 200);
+  const other = await save(boss, { ...body, title: "Šef", assigneeIds: ["bojan"], photos: [{ ...a, comment: "Bojan" }] });
+  assert.equal(other.status, 200, await other.clone().text());
+  assert.equal((await change(boss, a, "POST")).status, 404);
+  const todos = (await other.json()).todos;
+  assert.equal(todos.find(item => item.id === saved.id).photos[0].comment, "Ibro");
+  assert.equal(todos.find(item => item.title === "Šef").photos[0].comment, "Bojan");
+});
+
 test("50 MiB PDF streams, is privately readable, saves as metadata, and rejects oversize PDF", {timeout:60000}, async t=>{
  const app=await startIsolatedTestApp(); t.after(()=>app.stop());
  const boss=await login(app,"bojan"), worker=await login(app,"ibro");

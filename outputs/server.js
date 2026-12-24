@@ -16,6 +16,7 @@ const workerAccess = require("./worker-access");
 const { workerKmRateForUser, workerCommuteKmRateForUser } = require("./worker-billing-settings");
 const lanAuth = require("./lan-auth");
 const lanPasswordAttempts = lanAuth.createLimiter();
+const { pruneExpiredSessions, prunePostgresAuth, prunePostgresAccessAttempts, startAuthMaintenance } = require("./auth-maintenance");
 const absences = require("./absence-model");
 const taskGroups = require("./task-groups");
 const { createTaskGroupHttp, taskGroupRecord, newTaskGroupOwner } = require("./task-group-http");
@@ -216,7 +217,7 @@ const TODO_CREATE_RECEIPT_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 const MAX_TODO_CREATE_RECEIPTS = 10_000;
 
 const { validImageDataUrl, validPdfDataUrl, validTodoAttachmentDataUrl, validTodoThumbnailDataUrl, limitTodoAttachmentsData, validTodoAttachmentId, validGoogleDriveId, googleDriveFileInfo, googleWorkspaceFileInfo, googleDriveDefaultName, cleanTodoDriveFiles, stampTodoDriveFiles, todoAttachmentContentId, pendingAttachmentMap, storeTodoAttachments, attachmentApiUrl, hydrateTodoAttachments } = require("./attachment-model").createAttachmentModel({
-  MAX_TODO_IMAGE_DATA_LENGTH, MAX_TODO_PDF_DATA_LENGTH, MAX_TODO_ATTACHMENTS_DATA_LENGTH, MAX_TODO_THUMBNAIL_DATA_LENGTH, MAX_TODO_ATTACHMENTS
+  MAX_TODO_IMAGE_DATA_LENGTH, MAX_TODO_PDF_DATA_LENGTH, MAX_TODO_ATTACHMENTS_DATA_LENGTH, MAX_TODO_THUMBNAIL_DATA_LENGTH, MAX_TODO_ATTACHMENTS, canManageTodo
 });
 
 const CLIENT_REFERENCE_MIGRATIONS = Object.freeze([
@@ -541,9 +542,7 @@ function sessionTokenHash(token) {
 function createSession(db, userId, now = Date.now()) {
   const token = crypto.randomBytes(32).toString("hex");
   if (!db.sessions || typeof db.sessions !== "object" || Array.isArray(db.sessions)) db.sessions = {};
-  for (const [hash, session] of Object.entries(db.sessions)) {
-    if (!session || Number(session.expiresAt) <= now) delete db.sessions[hash];
-  }
+  pruneExpiredSessions(db.sessions, now);
   db.sessions[sessionTokenHash(token)] = {
     userId,
     expiresAt: now + SESSION_TTL_MS,
@@ -907,9 +906,11 @@ function scheduleAuditLog(input, { dedupeMs = 0 } = {}) {
   const event = { ...input };
   const fingerprint = `${event.action || ""}|${event.severity || ""}|${event.context?.source || ""}|${event.context?.route || ""}`;
   if (dedupeMs > 0) {
-    const last = Number(auditLogCooldowns.get(fingerprint) || 0);
-    if (Date.now() - last < dedupeMs) return;
-    auditLogCooldowns.set(fingerprint, Date.now());
+    const now = Date.now();
+    const last = auditLogCooldowns.get(fingerprint);
+    if (last && now - last.at < dedupeMs) return;
+    const keepMs = event.action === "system.operational_alert" ? maxAlertCooldownMs : dedupeMs;
+    auditLogCooldowns.set(fingerprint, { at: now, expiresAt: now + keepMs });
   }
   if (DATABASE_URL) {
     appendAuditLogToPostgres(event).catch((error) => console.error(`Revizijskega zapisa ni bilo mogoče shraniti: ${error.message || error}`));
@@ -1922,7 +1923,7 @@ function normalizeDb(db = {}) {
     next.photos = storeTodoAttachments(db, next, {
       id: next.createdBy || "system",
       name: next.createdByName || ""
-    }).photos;
+    }, { normalizing: true }).photos;
     if (JSON.stringify(next.photos) !== photosBefore) changed = true;
     return next;
   });
@@ -2002,7 +2003,7 @@ function normalizeDb(db = {}) {
       updatedByName: debt.updatedByName || debt.createdByName || "",
       updatedAt: debt.updatedAt || debt.createdAt || new Date().toISOString()
     };
-    if (["advance", "personal_purchase"].includes(type)) next.photos = storeTodoAttachments(db, next, { id: next.createdBy, name: next.createdByName }).photos;
+    if (["advance", "personal_purchase"].includes(type)) next.photos = storeTodoAttachments(db, next, { id: next.createdBy, name: next.createdByName }, { normalizing: true }).photos;
     return next;
   }).filter((debt) => debt.amount || debt.reason);
 
@@ -2279,19 +2280,33 @@ function sendText(res, status, text, type) {
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
-    let body = "";
+    // Edited images may carry a rendered JPEG plus a local original and
+    // drawing instructions. Do not raise the limit on unrelated endpoints.
+    const formPath = new URL(req.url, "http://local").pathname;
+    const photoForm = req.method === "POST" && /^\/api\/(todos|advances|personal-purchases)$/.test(formPath)
+      || req.method === "PUT" && /^\/api\/(todos|advances|personal-purchases)\/[^/]+$/.test(formPath);
+    const limit = photoForm ? 16 * 1024 ** 2 : 6_000_000;
+    let body = "", size = 0;
+    // A multi-byte character in a caption can span two network packets.
+    req.setEncoding("utf8");
+    req.on("error", reject);
+    req.on("aborted", () => reject(new Error("Zahteva je bila prekinjena.")));
     req.on("data", (chunk) => {
-      body += chunk;
-      if (body.length > 6_000_000) {
-        reject(new Error("Zahteva je prevelika."));
-        req.destroy();
+      if (size > limit) return;
+      size += photoForm ? Buffer.byteLength(chunk) : chunk.length;
+      if (size > limit) {
+        body = "";
+        reject(Object.assign(new Error("Zahteva je prevelika."), { status: 413 }));
+        return;
       }
+      body += chunk;
     });
     req.on("end", () => {
+      if (size > limit) return;
       try {
         resolve(body ? JSON.parse(body) : {});
       } catch {
-        reject(new Error("Neveljaven JSON."));
+        reject(Object.assign(new Error("Neveljaven JSON."), { status: 400 }));
       }
     });
   });
@@ -2525,44 +2540,77 @@ function sharedManualOrderBefore(db, { domain = "active", bucket = "unsorted" } 
   return (values.length ? Math.min(...values) : 0) - 1;
 }
 
+function writePlanningDate(todo, schedule, user, action, now) {
+  const next = { ...todo, date: schedule.date, endDate: schedule.endDate, updatedAt: now,
+    updatedBy: user.id, updatedByName: user.name, history: [...(todo.history || []), audit(user, action)] };
+  next.revisionHistory = appendTodoRevision(todo, next, user, action, now);
+  Object.assign(todo, next);
+}
+
+// An event can have several assignments, including an archived first row
+// that supplies its shared fields in PostgreSQL. Validate the entire change
+// before touching any row. Never use the viewer's filtered member list.
+function prepareGroupSchedule(db, user, members, group, lockToken = "") {
+  if (!group?.date) return {};
+  const previous = taskGroups.scheduleIndex(db);
+  const schedules = new Map();
+  for (const todo of members) {
+    if (!taskGroups.active(todo)) continue;
+    const target = taskGroups.withGroupDate(todo, group);
+    if (!taskGroups.sameDates(todo, target) || !taskGroups.sameDates(taskGroups.effectiveTodo(todo, previous), target)) {
+      schedules.set(taskGroups.eventId(todo), target);
+    }
+  }
+  if (!schedules.size) return {};
+  const copies = db.todos.filter(todo => schedules.has(taskGroups.eventId(todo)));
+  if (copies.some(todo => todoEditLockConflict(todo.id, user, lockToken))) {
+    return { status: 409, error: "Nekdo trenutno ureja opravilo v skupini. Poskusi pozneje." };
+  }
+  if (copies.some(todo => !taskGroups.eligible(todo)) || payrollLockForTodos(db, copies) || clientBillLockForTodos(db, copies)) {
+    return { status: 403, error: "Datuma ni mogoče spremeniti zaradi zaključenega opravila ali potrjenega obračuna." };
+  }
+  return { apply() {
+    const now = new Date().toISOString();
+    for (const todo of copies) {
+      const target = schedules.get(taskGroups.eventId(todo));
+      writePlanningDate(todo, target, user, "prevzet datum skupine: " + target.date, now);
+    }
+  } };
+}
+
+function timelineDates(db, previous, requestedDate, start, end) {
+  const schedule = taskGroups.effectiveTodo({ ...previous, start, end }, taskGroups.scheduleIndex(db));
+  const date = isDateKey(requestedDate) ? String(requestedDate) : schedule.date;
+  const dateChanged = date !== schedule.date;
+  const shift = dateChanged && schedule.date ? Math.round((Date.parse(date) - Date.parse(schedule.date)) / 86400000) : 0;
+  return { date, endDate: shiftDateKey(todoEndDate(schedule), shift) || date, dateChanged };
+}
+
 function applyMonthPlacement(db, user, input) {
   return require("./month-placement").place(db, user, input, {
     locked: todo => todoAssignmentEditLockConflict(db, todo, user),
     validate(row, date) {
-      let items = row.copies;
-      if (row.folder) {
-        const schedules = taskGroups.scheduleIndex(db);
-        const follows = new Set(row.folder.todos.filter(todo => taskGroups.followsDate(
-          schedules.get(taskGroups.eventId(todo))?.member, todo, row.folder.group
-        )).map(taskGroups.eventId));
-        items = db.todos.filter(todo => follows.has(taskGroups.eventId(todo)));
-        if (items.some(todo => todoEditLockConflict(todo.id, user, ""))) {
-          return { status: 409, error: "Nekdo trenutno ureja opravilo v skupini." };
-        }
-      }
-      if (payrollLockForTodos(db, items) || clientBillLockForTodos(db, items)) {
+      if (row.folder) return; // prepareGroupSchedule checks every affected assignment.
+      if (payrollLockForTodos(db, row.copies) || clientBillLockForTodos(db, row.copies)) {
         return { status: 403, error: "Premik ni mogoč zaradi potrjenega obračuna." };
       }
-      if (!row.folder) {
-        const error = validateTodo({ ...row.todo, date, endDate: date }, { db, previousTodo: row.todo });
-        if (error) return { status: 400, error };
-      }
+      const error = validateTodo({ ...row.todo, date, endDate: date }, { db, previousTodo: row.todo });
+      if (error) return { status: 400, error };
     },
-    reschedule(row, date) {
+    reschedule(row, date, destination) {
       if (row.folder) {
-        taskGroups.freezeFollowers(db, row.folder);
         const group = row.folder.group;
-        Object.assign(group, taskGroupRecord(db, user, { date, endDate: date }, sharedManualOrderBefore, group));
+        const next = taskGroupRecord(db, user, { date, endDate: date }, sharedManualOrderBefore, group);
+        const result = prepareGroupSchedule(db, user, row.folder.todos, next);
+        if (result.error) return result;
+        result.apply?.();
+        Object.assign(group, next);
         return;
       }
       const now = new Date().toISOString();
-      const action = "prestavljen na " + date + " v koledarju";
-      for (const todo of row.copies) {
-        const next = { ...todo, date, endDate: date, updatedAt: now, updatedBy: user.id, updatedByName: user.name,
-          history: [...(todo.history || []), audit(user, action)] };
-        next.revisionHistory = appendTodoRevision(todo, next, user, action, now);
-        Object.assign(todo, next);
-      }
+      const schedule = destination ? taskGroups.withGroupDate(row.todo, destination) : { date, endDate: date };
+      const action = "prestavljen na " + schedule.date + " v koledarju";
+      for (const todo of row.copies) writePlanningDate(todo, schedule, user, action, now);
     }
   });
 }
@@ -2590,7 +2638,7 @@ function applySharedManualTodoOrder(db, user, input = {}) {
   const destinationGroup = scope && (db.taskGroups || []).find(group => group.id === scope);
   const nextMembers = isMove && fromGroupId !== scope
     ? [...previousMembers.filter(member => member.id !== sourceEvent), ...(destinationGroup
-      ? [{ id: sourceEvent, groupId: scope, inheritDate: taskGroups.followsDate(null, sourceTodo, destinationGroup) }] : [])] : previousMembers;
+      ? [{ id: sourceEvent, groupId: scope }] : [])] : previousMembers;
   const allGroups = sharedManualTodoGroups({ ...db, taskGroupMembers: nextMembers }, { scope });
   const groupsById = new Map(allGroups.map(group => [group.id, group]));
   const source = groupsById.get(sourceEvent);
@@ -2598,7 +2646,7 @@ function applySharedManualTodoOrder(db, user, input = {}) {
   if (!userCanReorderSharedTodoGroup(user, source)) return { status: 403, error: "Tega vrstnega reda ne smeš spreminjati." };
   for (const todo of source.todos) {
     if (source.org) continue;
-    const lock = todoAssignmentEditLockConflict(db, todo, user, String(locks[todo.id] || ""));
+    const lock = todoAssignmentEditLockConflict(db, todo, user, String(locks[sourceId] || locks[todo.id] || ""));
     if (lock) return { status: 409, error: `Opravilo trenutno ureja ${lock.lockedByName || lock.lockedById}.`, lock };
   }
 
@@ -2665,7 +2713,13 @@ function applySharedManualTodoOrder(db, user, input = {}) {
   for (const bucket of buckets) if (!resultByBucket.has(bucket)) resultByBucket.set(bucket, groupsByBucket.get(bucket) || []);
 
   const now = new Date().toISOString();
-  if (nextMembers !== previousMembers) db.taskGroupMembers = nextMembers;
+  if (nextMembers !== previousMembers) {
+    const schedule = destinationGroup?.date ? destinationGroup : (db.taskGroups || []).find(group => group.id === fromGroupId);
+    const result = prepareGroupSchedule(db, user, source.todos, schedule, String(locks[sourceId] || ""));
+    if (result.error) return result;
+    result.apply?.();
+    db.taskGroupMembers = nextMembers;
+  }
   for (const bucket of buckets) {
     const records = resultByBucket.get(bucket) || [];
     records.forEach((group, index) => {
@@ -2747,6 +2801,8 @@ function managedDriveFilesForTodos(todos) {
 function trashedTodoRetentionCandidates(db, now = Date.now()) {
   const currentMs = Number(now instanceof Date ? now.getTime() : now);
   const cutoff = (Number.isFinite(currentMs) ? currentMs : Date.now()) - DELETED_TODO_RETENTION_MS;
+  const lockedTodos = lockedPayrollLineTodoIds(db);
+  const billed = confirmedClientBillByEvent(db);
   const allByGroup = new Map();
   for (const todo of db.todos || []) {
     const groupId = String(todo.assignmentGroupId || todo.id || "");
@@ -2757,9 +2813,13 @@ function trashedTodoRetentionCandidates(db, now = Date.now()) {
   }
   const groups = [];
   for (const [id, todos] of allByGroup) {
+    // A legacy or restored snapshot can contain a deleted row that is still
+    // locked. Never let the scheduled purge bypass a financial hold.
+    if (billed.has(id)) continue;
     const fullyTrashedAndExpired = todos.length > 0 && todos.every((todo) => {
       const deletedAt = Date.parse(String(todo.trashedAt || ""));
-      return isTrashedTodo(todo) && Number.isFinite(deletedAt) && deletedAt <= cutoff;
+      return isTrashedTodo(todo) && Number.isFinite(deletedAt) && deletedAt <= cutoff
+        && !lockedTodos.has(String(todo.id || "")) && !pendingCorrectionsForTodo(db, todo).length;
     });
     if (!fullyTrashedAndExpired) continue;
     groups.push({ id, todos, managedDriveFiles: managedDriveFilesForTodos(todos) });
@@ -2799,11 +2859,15 @@ function visibleTrashedTodosForUser(db, user) {
     const current = events.get(key);
     if (!current || String(todo.trashedAt || "") > String(current.trashedAt || "")) events.set(key, todo);
   }
+  const assignees = assignmentIndex(db.todos);
   return [...events.values()]
     .sort((left, right) => String(right.trashedAt || "").localeCompare(String(left.trashedAt || "")))
     .map((todo) => {
-      const hydrated = hydrateTodoAttachments(db, { ...todo, assigneeIds: todoAssignmentAssigneeIds(db, todo) });
-      const { completionRequests, changeNotices, ...publicTodo } = hydrated;
+      const hydrated = hydrateTodoAttachments(db, {
+        ...todo, assigneeIds: todo.assignmentGroupId ? [...assignees.get(todo.assignmentGroupId)] : todoAssignmentAssigneeIds(db, todo)
+      });
+      // Restoring uses the server copy. Never ship revision snapshots in the bin.
+      const { completionRequests, changeNotices, history, revisionHistory, ...publicTodo } = hydrated;
       return { ...publicTodo, restoreUntil: trashedTodoExpiresAt(todo) };
     });
 }
@@ -2829,18 +2893,59 @@ function rejectPayrollTodoChange(db, todos, res) {
   return true;
 }
 
-function visibleTodosForUser(db, user) {
+// Request-local indexes: never cache a lock or an assignment across mutations.
+function assignmentIndex(todos) {
+  const assignees = new Map();
+  for (const todo of todos || []) {
+    if (!todo.assignmentGroupId) continue;
+    const worker = cleanUserId(todo.syncUser || todo.createdBy);
+    if (!assignees.has(todo.assignmentGroupId)) assignees.set(todo.assignmentGroupId, new Set());
+    if (worker) assignees.get(todo.assignmentGroupId).add(worker);
+  }
+  return assignees;
+}
+
+function todoListIndexes(db) {
+  const assignees = assignmentIndex(db.todos);
+  const payrollLocks = new Map(), workerCorrections = new Map(), clientCorrections = new Map();
+  for (const payroll of db.payrolls || []) {
+    if (!["archiving", "confirmed", "paid"].includes(payroll.status) || !payroll.workerId) continue;
+    for (const line of payroll.lines || []) {
+      const id = String(line?.todoId || "");
+      if (!id) continue;
+      if (!payrollLocks.has(id)) payrollLocks.set(id, new Set());
+      payrollLocks.get(id).add(String(payroll.workerId));
+    }
+  }
+  for (const item of db.settlementCorrections || []) {
+    if (item?.status !== "pending" || !["worker", "client"].includes(item.type)) continue;
+    const worker = item.type === "worker";
+    const map = worker ? workerCorrections : clientCorrections;
+    const id = String((worker ? item.todoId : item.eventId) || "");
+    if (!map.has(id)) map.set(id, []);
+    map.get(id).push({ id: item.id, delta: item.delta, effectiveDate: item.effectiveDate });
+  }
+  return { assignees, payrollLocks, workerCorrections, clientCorrections, bills: confirmedClientBillByEvent(db) };
+}
+
+function visibleTodosForUser(db, user, { includeHistoryFor = null } = {}) {
+  const schedules = taskGroups.scheduleIndex(db);
+  const idx = todoListIndexes(db);
   const todos = (db.todos || []).filter((todo) => !isTrashedTodo(todo));
   const visible = user.role === "boss"
     ? todos
     : todos.filter((todo) => todo.syncUser === user.id || todo.createdBy === user.id);
   return visible.map((todo) => {
     const hydrated = hydrateTodoAttachments(db, {
-      ...todo,
-      assigneeIds: todoAssignmentAssigneeIds(db, todo)
+      ...taskGroups.effectiveTodo(todo, schedules),
+      assigneeIds: todo.assignmentGroupId ? [...idx.assignees.get(todo.assignmentGroupId)] : todoAssignmentAssigneeIds(db, todo)
     });
     const { completionRequests, history, revisionHistory, changeNotices, ...publicTodo } = hydrated;
-    const corrections = pendingCorrectionsForTodo(db, todo);
+    const eventId = todoBillingEventId(todo);
+    const bill = idx.bills.get(eventId);
+    const workerLocked = idx.payrollLocks.get(String(todo.id))?.has(payrollWorkerForTodo(todo)) || false;
+    const worker = idx.workerCorrections.get(String(todo.id)) || [];
+    const client = idx.clientCorrections.get(eventId) || [];
     return {
       ...publicTodo,
       changeNotice: todoChangeNoticeForUser(todo, user),
@@ -2851,14 +2956,10 @@ function visibleTodosForUser(db, user) {
       ...(user.role === "boss" && !TIME_ENTRY_TODO_STATUSES.has(String(todo.status || ""))
         ? { changeNoticesByUser: cleanTodoChangeNotices(todo.changeNotices, db.users) }
         : {}),
-      ...(user.role === "boss" ? { history, revisionHistory } : {}),
-      clientSettlement: clientSettlementForTodo(db, todo),
-      settlementEdit: todoSettlementEdit(db, todo, user),
-      settlement: corrections.length ? {
-        pending: true,
-        worker: corrections.filter((item) => item.type === "worker").map((item) => ({ id: item.id, delta: item.delta, effectiveDate: item.effectiveDate })),
-        client: corrections.filter((item) => item.type === "client").map((item) => ({ id: item.id, delta: item.delta, effectiveDate: item.effectiveDate }))
-      } : { pending: false, worker: [], client: [] }
+      ...(user.role === "boss" ? (includeHistoryFor?.has(todo.id) ? { history, revisionHistory } : { historyDeferred: true }) : {}),
+      clientSettlement: clientSettlementFromBill(bill),
+      settlementEdit: settlementEditPolicy(todo, user, Boolean(bill), workerLocked),
+      settlement: { pending: Boolean(worker.length || client.length), worker, client }
     };
   });
 }
@@ -2871,7 +2972,7 @@ function visibleTodoForUser(db, user, id) {
   const todo = (db.todos || []).find((item) => String(item?.id || "") === todoId);
   if (!todo || isTrashedTodo(todo) || !canManageTodo(user, todo)) return null;
   const hydrated = hydrateTodoAttachments(db, {
-    ...todo,
+    ...taskGroups.effectiveTodo(todo, taskGroups.scheduleIndex(db)),
     assigneeIds: todoAssignmentAssigneeIds(db, todo)
   });
   const { completionRequests, history, revisionHistory, changeNotices, ...publicTodo } = hydrated;
@@ -3227,7 +3328,7 @@ function xlsxTimeSerial(value) {
 
 function xlsxCell(reference, value, style = 0, formula = "") {
   const styleAttribute = style ? ` s="${style}"` : "";
-  if (formula) return `<c r="${reference}"${styleAttribute}><f>${xlsxXml(formula)}</f></c>`;
+  if (formula) return `<c r="${reference}"${styleAttribute}><f>${xlsxXml(formula)}</f>${Number.isFinite(value) ? `<v>${value}</v>` : ""}</c>`;
   if (typeof value === "number" && Number.isFinite(value)) return `<c r="${reference}"${styleAttribute}><v>${value}</v></c>`;
   if (value === null || value === undefined || value === "") return `<c r="${reference}"${styleAttribute}/>`;
   return `<c r="${reference}" t="inlineStr"${styleAttribute}><is><t${/^\s|\s$/.test(String(value)) ? " xml:space=\"preserve\"" : ""}>${xlsxXml(value)}</t></is></c>`;
@@ -3449,6 +3550,11 @@ function normalizeWorkerBillingInput(db, id, input) {
   return billing;
 }
 
+function publicAppSettings(db) {
+  const { pendingAttachments, ...settings } = db.settings || {};
+  return settings;
+}
+
 function quickCreateBootstrapFromDb(db, user) {
   const activeUsers = Object.values(db.users || {}).filter((worker) => worker.active !== false);
   return {
@@ -3466,7 +3572,7 @@ function quickCreateBootstrapFromDb(db, user) {
         commuteKmRate: workerCommuteKmRateForUser(db, worker.id),
         workerOwnVehicleKmRate: workerKmRateForUser(db, worker.id)
       })),
-    settings: db.settings || {}
+    settings: publicAppSettings(db)
   };
 }
 
@@ -3479,6 +3585,7 @@ function todoEditableSnapshot(todo) {
   const files = (items) => (Array.isArray(items) ? items : []).map((item) => ({
     id: String(item?.id || ""),
     attachmentId: String(item?.attachmentId || ""),
+    ...(item?.imageEdit ? { imageEdit: item.imageEdit } : {}),
     fileId: String(item?.fileId || ""),
     url: String(item?.url || ""),
     name: String(item?.name || ""),
@@ -3778,9 +3885,9 @@ function appendTodoRevision(previousTodo, nextTodo, user, action, at = new Date(
 
 function roundTimeToQuarterHour(value, allowMidnight = false) {
   const time = String(value || "").trim();
-  const match = /^(\d{2}):(\d{2})$/.exec(time);
-  if (!match) return time;
-  const minutes = Number(match[1]) * 60 + Number(match[2]);
+  // Keep invalid input for validation instead of rounding it into a valid shift.
+  const minutes = timeOfDayMinutes(time, allowMidnight);
+  if (minutes === null) return time;
   const rounded = Math.min(allowMidnight ? 1440 : 23 * 60 + 45, Math.round(minutes / 15) * 15);
   return `${String(Math.floor(rounded / 60)).padStart(2, "0")}:${String(rounded % 60).padStart(2, "0")}`;
 }
@@ -3822,8 +3929,8 @@ function validateEntry(entry) {
   if (!entry.date || !entry.start || !entry.end) return "Manjka datum ali čas.";
   if (!["errand", "vacation"].includes(entry.status) && !entry.client) return "Manjka stranka.";
   if (!["errand", "vacation"].includes(entry.status) && !entry.clientId) return "Stranke ni bilo mogoče identificirati.";
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(entry.date)) return "Datum ni pravilen.";
-  if (!/^\d{2}:\d{2}$/.test(entry.start) || !/^\d{2}:\d{2}$/.test(entry.end)) return "Čas ni pravilen.";
+  if (!taskGroups.dateOk(entry.date)) return "Datum ni pravilen.";
+  if (timeOfDayMinutes(entry.start) === null || timeOfDayMinutes(entry.end, true) === null) return "Čas ni pravilen.";
   if (entry.end <= entry.start) return "Ura do mora biti kasneje kot ura od.";
   return "";
 }
@@ -3950,6 +4057,34 @@ function capitalizeTodoText(value) {
   return text.replace(/^(\s*)(\p{L})/u, (_, leading, letter) => `${leading}${letter.toLocaleUpperCase("sl-SI")}`);
 }
 
+function cleanSubmittedPhotos(photos, limit) {
+  if (photos.length > limit) throw Object.assign(new Error(`Največ je ${limit} prilog.`), { status: 400 });
+  const cleaned = photos.map(photo => {
+    if (!photo || (photo.data ? !validTodoAttachmentDataUrl(photo.data) : !validTodoAttachmentId(photo.attachmentId))) {
+      throw Object.assign(new Error("Priloga ni veljavna. Izberi jo znova."), {
+        status: 400, code: "ATTACHMENT_UNAVAILABLE", photoId: String(photo?.id || "")
+      });
+    }
+    return {
+      id: photo.id || crypto.randomUUID(),
+      name: String(photo.name || "priloga").slice(0, 120),
+      attachmentId: String(photo.attachmentId || ""),
+      ...(photo.imageEdit != null ? { imageEdit: photo.imageEdit } : {}),
+      uploadId: String(photo.uploadId || ""),
+      comment: String(photo.comment || "").trim().slice(0, 500),
+      data: String(photo.data || ""),
+      thumbnailData: String(photo.thumbnailData || ""),
+      createdBy: photo.createdBy || "",
+      createdByName: photo.createdByName || "",
+      createdAt: photo.createdAt || new Date().toISOString()
+    };
+  });
+  if (limitTodoAttachmentsData(cleaned).length !== cleaned.length) {
+    throw Object.assign(new Error("Priloge so skupaj prevelike."), { status: 413 });
+  }
+  return cleaned;
+}
+
 function cleanTodo(input) {
   const status = input.status === "billing" ? "execution" : TODO_STATUSES.has(input.status) ? input.status : "open";
   const isMeal = status === "meal";
@@ -4000,20 +4135,7 @@ function cleanTodo(input) {
     externalDelivery: isMaterial && Boolean(input.externalDelivery),
     clientKmRate: 0,
     driveFiles: isMeal ? [] : cleanTodoDriveFiles(input.driveFiles),
-    photos: isMeal ? [] : limitTodoAttachmentsData(photos
-      .map((photo) => ({
-        id: photo.id || crypto.randomUUID(),
-        name: String(photo.name || "priloga").slice(0, 120),
-        attachmentId: String(photo.attachmentId || ""),
-        comment: String(photo.comment || "").trim().slice(0, 500),
-        data: String(photo.data || ""),
-        thumbnailData: String(photo.thumbnailData || ""),
-        createdBy: photo.createdBy || "",
-        createdByName: photo.createdByName || "",
-        createdAt: photo.createdAt || new Date().toISOString()
-      }))
-      .filter((photo) => validTodoAttachmentDataUrl(photo.data) || validTodoAttachmentId(photo.attachmentId))
-      .slice(0, MAX_TODO_ATTACHMENTS))
+    photos: isMeal ? [] : cleanSubmittedPhotos(photos, MAX_TODO_ATTACHMENTS)
   };
 }
 function reconcileClientContacts(inputContacts, existingContacts = []) {
@@ -4175,17 +4297,7 @@ function cleanAdvance(input) {
     amount: Number(input.amount || 0),
     reason: String(input.reason || input.comment || "").trim().slice(0, 2_000),
     projectTodoId: String(input.projectTodoId || "").trim().slice(0, 100),
-    photos: limitTodoAttachmentsData(photos.map((photo) => ({
-      id: photo.id || crypto.randomUUID(),
-      name: String(photo.name || "priloga").slice(0, 120),
-      attachmentId: String(photo.attachmentId || ""),
-      comment: String(photo.comment || "").trim().slice(0, 500),
-      data: String(photo.data || ""),
-      thumbnailData: String(photo.thumbnailData || ""),
-      createdBy: photo.createdBy || "",
-      createdByName: photo.createdByName || "",
-      createdAt: photo.createdAt || new Date().toISOString()
-    })).filter((photo) => validTodoAttachmentDataUrl(photo.data) || validTodoAttachmentId(photo.attachmentId)).slice(0, 8))
+    photos: cleanSubmittedPhotos(photos, 8)
   };
 }
 
@@ -4236,13 +4348,13 @@ function validateTodo(todo, { requireClientId = false, db = null, previousTodo =
   }
   if (requireClientId && todo.client && !todo.clientId) return "Stranke ni bilo mogoče identificirati.";
   if (["material", "note"].includes(todo.status) && !todo.clientId) return todo.status === "note" ? "Za zapisek izberi stranko." : "Za vpis materiala izberi stranko.";
-  if (todo.date && !/^\d{4}-\d{2}-\d{2}$/.test(todo.date)) return "Datum opravila ni pravilen.";
-  if (todo.endDate && !/^\d{4}-\d{2}-\d{2}$/.test(todo.endDate)) return "Datum do opravila ni pravilen.";
+  if (todo.date && !taskGroups.dateOk(todo.date)) return "Datum opravila ni pravilen.";
+  if (todo.endDate && !taskGroups.dateOk(todo.endDate)) return "Datum do opravila ni pravilen.";
   if (todo.endDate && !todo.date) return "Za datum do vnesi tudi datum od.";
   if (todo.date && todo.endDate && todo.endDate < todo.date) return "Datum do ne more biti pred datumom od.";
   if (Boolean(todo.start) !== Boolean(todo.end)) return "Vnesi obe uri: od in do.";
   if ((todo.start || todo.end) && !todo.date) return "Za opravilo z uro vnesi tudi datum.";
-  if (todo.start && (!/^\d{2}:\d{2}$/.test(todo.start) || !/^\d{2}:\d{2}$/.test(todo.end))) return "Čas opravila ni pravilen.";
+  if (todo.start && (timeOfDayMinutes(todo.start) === null || timeOfDayMinutes(todo.end, true) === null)) return "Čas opravila ni pravilen.";
   if (todo.status === "material" && !todo.date) return "Za vpis materiala vnesi datum.";
   if (TIME_ENTRY_TODO_STATUSES.has(todo.status) && (!todo.date || !todo.start || !todo.end)) {
     const label = todo.status === "meal" ? "malico" : todo.status === "drive" ? "vo\u017enjo" : todo.status === "purchase" ? "nabavo" : "zaklju\u010deno opravilo";
@@ -4263,8 +4375,8 @@ function validateTodo(todo, { requireClientId = false, db = null, previousTodo =
   return "";
 }
 
-function timeOfDayMinutes(value) {
-  if (value === "24:00") return 1440;
+function timeOfDayMinutes(value, allowMidnight = false) {
+  if (allowMidnight && value === "24:00") return 1440;
   const match = /^(\d{2}):(\d{2})$/.exec(String(value || ""));
   if (!match) return null;
   const hours = Number(match[1]);
@@ -4272,32 +4384,6 @@ function timeOfDayMinutes(value) {
   return hours >= 0 && hours <= 23 && minutes >= 0 && minutes <= 59 ? hours * 60 + minutes : null;
 }
 
-function timeEntryConflictForWorker(db, candidate, workerId, { ignoreIds = [] } = {}) {
-  if (!TIME_ENTRY_TODO_STATUSES.has(String(candidate?.status || ""))) return null;
-  const date = String(candidate?.date || "");
-  const start = timeOfDayMinutes(candidate?.start);
-  const end = timeOfDayMinutes(candidate?.end);
-  const userId = cleanUserId(workerId || candidate?.syncUser || candidate?.createdBy);
-  if (!date || start === null || end === null || end <= start || !userId) return null;
-  const ignored = new Set((Array.isArray(ignoreIds) ? ignoreIds : []).map(String));
-  return (db?.todos || []).find((todo) => {
-    if (!todo || ignored.has(String(todo.id || "")) || isTrashedTodo(todo)) return false;
-    if (!TIME_ENTRY_TODO_STATUSES.has(String(todo.status || ""))) return false;
-    if (String(todo.syncUser || todo.createdBy || "") !== userId || String(todo.date || "") !== date) return false;
-    const otherStart = timeOfDayMinutes(todo.start);
-    const otherEnd = timeOfDayMinutes(todo.end);
-    return otherStart !== null && otherEnd !== null && start < otherEnd && otherStart < end;
-  }) || null;
-}
-
-function timeEntryConflictMessage(db, candidate, workerId, options = {}) {
-  const conflict = timeEntryConflictForWorker(db, candidate, workerId, options);
-  if (!conflict) return "";
-  const cleanWorkerId = cleanUserId(workerId);
-  const workerName = db?.users?.[cleanWorkerId]?.name || cleanWorkerId || "delavec";
-  const title = String(conflict.title || "drug vpis ur").slice(0, 120);
-  return `Za ${workerName} se ura prekriva z vpisom »${title}« (${conflict.start}–${conflict.end}).`;
-}
 
 function stampTodoPhotos(todo, user) {
   return (todo.photos || []).map((photo) => ({
@@ -4695,6 +4781,13 @@ function scheduleArchiveRetentionCleanup(force = false) {
   });
   mutationQueue = archiveRetentionCleanupPromise.catch((error) => {
     console.error(`Čiščenje arhiva ni uspelo: ${error.message || error}`);
+    // Keep diagnostics outside the mutation queue and do not send raw exceptions.
+    recordOperationalAlert({
+      code: "archive-retention-cleanup-failed",
+      severity: "warning",
+      title: "Čiščenje arhiva in koša ni uspelo",
+      message: "Samodejni postopek ni bil dokončan. Preveri dnevnik strežnika in prosti prostor. Sistem bo poskusil znova."
+    }).catch(() => console.error("Obvestilo o neuspešnem čiščenju ni bilo poslano."));
     scheduleAuditLog({
       actor: { id: "system", name: "Sistem" },
       action: "system.retention_cleanup.failed",
@@ -4846,8 +4939,8 @@ function serveStatic(req, res) {
   });
 }
 
-function cleanupPendingGoogleStates() {
-  const cutoff = Date.now() - 10 * 60 * 1000;
+function cleanupPendingGoogleStates(now = Date.now()) {
+  const cutoff = now - 10 * 60 * 1000;
   for (const [state, pending] of pendingGoogleLogins) {
     const startedAt = typeof pending === "number" ? pending : Number(pending?.startedAt || 0);
     if (startedAt < cutoff) pendingGoogleLogins.delete(state);
@@ -4855,6 +4948,33 @@ function cleanupPendingGoogleStates() {
   for (const [state, pending] of pendingGoogleConnections) {
     if (pending.startedAt < cutoff) pendingGoogleConnections.delete(state);
   }
+}
+
+// Runtime settings may extend an alert cooldown. Keep these timestamps for
+// the longest allowed interval so reconfiguration never re-sends an alert.
+const maxAlertCooldownMs = require("./app-config").rules.monitor.alertCooldownHours[1] * 3600000;
+function pruneAuthMemory(now = Date.now()) {
+  for (const cache of [todoEditLocks, entryEditLocks, clientReportDownloadTickets, todoSharePdfDownloadTickets, auditLogCooldowns]) {
+    for (const [key, record] of cache) if (record.expiresAt <= now) cache.delete(key);
+  }
+  for (const [code, at] of monitorAlertCooldowns) if (now - at >= maxAlertCooldownMs) monitorAlertCooldowns.delete(code);
+  for (const [key, attempts] of testLoginFailures) {
+    if (!attempts.some(at => now - at < 10 * 60_000)) testLoginFailures.delete(key);
+  }
+  lanPasswordAttempts.prune(now);
+  todoHandovers.prune(now);
+  cleanupPendingGoogleStates(now);
+  calendarHttp.prunePending(now);
+}
+
+function pruneAuthStorage() {
+  if (DATABASE_URL) return prunePostgresAuth(getPgPool());
+  return runSerializedWork(() => {
+    // Test/local JSON only: read the latest raw file inside the queue. Do not
+    // normalize unrelated data, create Undo entries, or advance syncRevision.
+    const db = JSON.parse(fs.readFileSync(dbFile, "utf8"));
+    if (pruneExpiredSessions(db.sessions)) writeDb(db);
+  });
 }
 
 const MAX_BROWSER_RESTORE_BYTES = 1_500 * 1024 * 1024;
@@ -5188,7 +5308,7 @@ async function recordDeniedGoogleLogin(email, req = null) {
         "insert into indus_access_attempts (id, email, outcome) values ($1, $2, $3)",
         [crypto.randomUUID(), normalizedEmail, "denied"]
       );
-      await getPgPool().query("delete from indus_access_attempts where created_at < now() - interval '180 days'");
+      await prunePostgresAccessAttempts(getPgPool());
     } catch (error) {
       console.error(`Zavrnjene Google prijave ni bilo mogoče zapisati: ${error.message || error}`);
     }
@@ -5406,6 +5526,15 @@ async function handleApi(req, res) {
       await writeDbAsync(db);
       setSessionCookie(req, res, sessionToken);
       sendJson(res, 200, { ok: true, user: publicUser(user), csrfToken: db.sessions[sessionTokenHash(sessionToken)]?.csrfToken || "" });
+      return;
+    }
+    const chunk = url.pathname.match(/^\/api\/uploads\/(image|video|pdf)\/([a-fA-F0-9-]{36})$/);
+    if (chunk) {
+      const user = await requireUser(req, res);
+      if (!user) return;
+      req.indusUploadResponse = res;
+      const result = await resumableUpload(req, { userId: user.id, kind: chunk[1], transferId: chunk[2] });
+      if (!res.headersSent) sendJson(res, result.status, result.body);
       return;
     }
     if (await handleAttachmentDownload(req, res, url)) return;
@@ -5771,7 +5900,7 @@ async function handleApi(req, res) {
       const initialOnly = url.searchParams.get("initial") === "1";
       const db = DATABASE_URL && initialOnly
         ? await getPgStore().initialBootstrapSeed(user)
-        : await readDbAsync();
+        : DATABASE_URL ? normalizeDb(await getPgStore().load({ forDisplayOnly: true })).db : await readDbAsync();
       req.indusDb = db;
       const activeUsers = Object.values(db.users || {}).filter((worker) => worker.active !== false);
       const workers = activeUsers
@@ -5796,7 +5925,7 @@ async function handleApi(req, res) {
         absences: absences.visible(db, user),
         taskGroups: taskGroups.visible(db, user),
         clients: db.clients || [],
-        settings: db.settings || {},
+        settings: publicAppSettings(db),
         workers
       };
       // The default screen only needs tasks, clients and workers. Financial
@@ -6132,7 +6261,7 @@ async function handleApi(req, res) {
     if (url.pathname === "/api/todos" && req.method === "GET") {
       const user = await requireUser(req, res);
       if (!user) return;
-      const db = await readRequestDb(req);
+      const db = DATABASE_URL ? normalizeDb(await getPgStore().load({ forDisplayOnly: true })).db : await readRequestDb(req);
       sendJson(res, 200, { todos: visibleTodosForUser(db, user) });
       return;
     }
@@ -6343,7 +6472,7 @@ async function handleApi(req, res) {
       const user = await requireUser(req, res);
       if (!user) return;
       const db = await readRequestDb(req);
-      sendJson(res, 200, { settings: db.settings || {}, billingLocks: db.billingLocks || [] });
+      sendJson(res, 200, { settings: publicAppSettings(db), billingLocks: db.billingLocks || [] });
       return;
     }
 
@@ -6375,7 +6504,7 @@ async function handleApi(req, res) {
       };
       await writeDbAsync(db);
       scheduleArchiveRetentionCleanup(true).catch((error) => console.error(`Čiščenje arhiva ni uspelo: ${error.message || error}`));
-      sendJson(res, 200, { settings: db.settings });
+      sendJson(res, 200, { settings: publicAppSettings(db) });
       return;
     }
 
@@ -6441,7 +6570,7 @@ async function handleApi(req, res) {
         const project = db.todos.find((todo) => todo.id === advance.projectTodoId);
         if (!project || isTrashedTodo(project) || !["execution", "open", "in_progress", "internal"].includes(project.status)) { sendJson(res, 400, { error: "Povezano opravilo ni več odprto." }); return; }
       }
-      advance = storeTodoAttachments(db, advance, user);
+      advance = storeTodoAttachments(db, advance, user, { previousPhotos: existing.photos });
       db.debts[index] = { ...existing, ...advance, id, type: "advance", updatedBy: user.id, updatedByName: user.name, updatedAt: new Date().toISOString() };
       pruneUnusedTodoAttachments(db);
       await writeDbAsync(db);
@@ -6527,7 +6656,7 @@ async function handleApi(req, res) {
       if (user.role !== "boss") purchase.person = existing.person;
       const validation = validatePersonalPurchase(purchase, db);
       if (validation) { sendJson(res, 400, { error: validation }); return; }
-      purchase = storeTodoAttachments(db, purchase, user);
+      purchase = storeTodoAttachments(db, purchase, user, { previousPhotos: existing.photos });
       db.debts[index] = { ...existing, ...purchase, id, type: "personal_purchase", updatedBy: user.id, updatedByName: user.name, updatedAt: new Date().toISOString() };
       pruneUnusedTodoAttachments(db);
       await writeDbAsync(db);
@@ -6766,12 +6895,17 @@ async function handleApi(req, res) {
         sendJson(res, 200, {
           todos: visibleTodosForUser(db, user),
           assignedTo: receipt.assigneeIds.map((id) => publicDirectoryUser(db.users[id])).filter(Boolean),
-          ...(body.targetTaskGroupId ? { taskGroups: taskGroups.visible(db, user) } : {}),
+          ...(body.targetTaskGroupId ? { taskGroups: taskGroups.visible(db, user), createdEventId: receipt.assignmentGroupId } : {}),
           idempotent: true
         });
         return;
       }
       let todo = cleanTodo(body);
+      // Older editors submit a fabricated free slot when a time is missing.
+      if (todo.hoursNeedsReview) {
+        sendJson(res, 400, { error: "Za vpis ur vnesi uro od in do." });
+        return;
+      }
       let destinationGroup;
       if (body.targetTaskGroupId) {
         const entry = typeof body.targetTaskGroupId === "string" && taskGroups.index(db).get(body.targetTaskGroupId);
@@ -6784,6 +6918,7 @@ async function handleApi(req, res) {
           return;
         }
         destinationGroup = entry.group;
+        todo = taskGroups.withGroupDate(todo, destinationGroup);
       }
       const validation = validateTodo(todo);
       if (validation) {
@@ -6847,11 +6982,6 @@ async function handleApi(req, res) {
         // Dnevna pot se začne obračunavati šele za vpise, ustvarjene po
         // uvedbi tega pravila; stari zgodovinski vnosi ostanejo nedotaknjeni.
         todo = { ...todo, commuteEligible: true };
-        const conflictMessage = timeEntryConflictMessage(db, { ...todo, syncUser: assigneeIds[0] }, assigneeIds[0]);
-        if (conflictMessage) {
-          sendJson(res, 409, { error: conflictMessage, code: "time_entry_overlap" });
-          return;
-        }
       }
       const assignmentGroupId = crypto.randomUUID();
       const createdTodoIds = [];
@@ -6882,8 +7012,7 @@ async function handleApi(req, res) {
       });
       if (destinationGroup) {
         db.taskGroupMembers = [...(db.taskGroupMembers || []), {
-          id: assignmentGroupId, groupId: destinationGroup.id,
-          inheritDate: taskGroups.followsDate(null, todo, destinationGroup)
+          id: assignmentGroupId, groupId: destinationGroup.id
         }];
       }
       recordTodoChangeNotices(
@@ -6919,7 +7048,7 @@ async function handleApi(req, res) {
       sendJson(res, 200, {
         todos: visibleTodosForUser(db, user),
         assignedTo: assigneeIds.map((id) => publicDirectoryUser(db.users[id])),
-        ...(destinationGroup ? { taskGroups: taskGroups.visible(db, user) } : {}),
+        ...(destinationGroup ? { taskGroups: taskGroups.visible(db, user), createdEventId: assignmentGroupId } : {}),
         lateTimeEntryReportsQueued: lateTimeEntryReports.length
       });
       return;
@@ -7523,12 +7652,7 @@ async function handleApi(req, res) {
         }
         const start = roundTimeToQuarterHour(requested.start);
         const end = roundTimeToQuarterHour(requested.end, true);
-        const schedule = taskGroups.effectiveTodo(previousTodo, taskGroups.scheduleIndex(db));
-        const target = isDateKey(requested.date) ? String(requested.date) : schedule.date;
-        const dateChanged = target !== schedule.date;
-        const date = dateChanged || (!previousTodo.date && (start || end)) ? target : previousTodo.date;
-        const dayShift = schedule.date && target ? Math.round((Date.parse(target) - Date.parse(schedule.date)) / 86400000) : 0;
-        const endDate = dateChanged ? shiftDateKey(todoEndDate(schedule), dayShift) || date : todoEndDate(previousTodo) || date;
+        const { date, endDate, dateChanged } = timelineDates(db, previousTodo, requested.date, start, end);
         const validation = validateTodo({ ...previousTodo, date, endDate, start, end }, { requireClientId: true, db });
         if (validation) {
           sendJson(res, 400, { error: validation });
@@ -7634,13 +7758,8 @@ async function handleApi(req, res) {
         return;
       }
       const start = roundTimeToQuarterHour(body.start);
-      const end = roundTimeToQuarterHour(body.end);
-      const schedule = taskGroups.effectiveTodo(previousTodo, taskGroups.scheduleIndex(db));
-      const target = isDateKey(body.date) ? String(body.date) : schedule.date;
-      const dateChanged = target !== schedule.date;
-      const date = dateChanged || (!previousTodo.date && (start || end)) ? target : previousTodo.date;
-      const dayShift = schedule.date && target ? Math.round((Date.parse(target) - Date.parse(schedule.date)) / 86400000) : 0;
-      const endDate = dateChanged ? shiftDateKey(todoEndDate(schedule), dayShift) || date : todoEndDate(previousTodo) || date;
+      const end = roundTimeToQuarterHour(body.end, true);
+      const { date, endDate, dateChanged } = timelineDates(db, previousTodo, body.date, start, end);
       const validation = validateTodo({ ...previousTodo, date, endDate, start, end }, { requireClientId: true, db });
       if (validation) {
         sendJson(res, 400, { error: validation });
@@ -7771,6 +7890,35 @@ async function handleApi(req, res) {
       sendJson(res, 200, { changed, todos: visibleTodosForUser(db, user) });
       return;
     }
+    const historyMatch = url.pathname.match(/^\/api\/todos\/([^/]+)\/history$/);
+    if (historyMatch && req.method === "GET") {
+      const user = await requireUserForFocusedTodo(req, res);
+      if (!user) return;
+      if (user.role !== "boss") return sendJson(res, 403, { error: "Zgodovino lahko pregleduje samo šef." });
+      const id = decodeURIComponent(historyMatch[1]);
+      const before = url.searchParams.get("before");
+      if (before !== null && !/^[1-9]\d{0,8}$/.test(before)) {
+        return sendJson(res, 400, { error: "Neveljavna stran zgodovine." });
+      }
+      const limit = 20;
+      const source = DATABASE_URL
+        ? (await getFocusedPgStore().focusedTodo(id, { includeAttachments: false }))?.todo
+        : (await readRequestDb(req)).todos.find(item => item.id === id);
+      if (!source || isTrashedTodo(source) || !canManageTodo(user, source)) {
+        return sendJson(res, 404, { error: "Opravilo ni na voljo." });
+      }
+      const items = Array.isArray(source.history) ? source.history : [];
+      const end = before === null ? items.length : Number(before);
+      const start = Math.max(0, end - limit);
+      if (end > items.length || (url.searchParams.has("version") && url.searchParams.get("version") !== String(source.updatedAt || ""))) {
+        return sendJson(res, 409, { error: "Opravilo se je spremenilo. Za novejšo zgodovino ga ponovno odpri." });
+      }
+      return sendJson(res, 200, {
+        history: items.slice(start, end), before: start, updatedAt: source.updatedAt || "",
+        ...(before === null ? { revisionHistory: normalizeTodoRevisionHistory(source.revisionHistory) } : {})
+      });
+    }
+
     const todoMatch = url.pathname.match(/^\/api\/todos\/([^/]+)$/);
     if (todoMatch && req.method === "GET") {
       const id = decodeURIComponent(todoMatch[1]);
@@ -7875,7 +8023,7 @@ async function handleApi(req, res) {
         sendJson(res, 400, { error: resolvedValidation });
         return;
       }
-      todo = storeTodoAttachments(db, todo, user);
+      todo = storeTodoAttachments(db, todo, user, { previousPhotos: previousTodo.photos });
       const previousManualDomain = todoManualOrderDomain(previousTodo);
       const nextManualDomain = todoManualOrderDomain(todo);
       const manualDomainChanged = Boolean(nextManualDomain && previousManualDomain && nextManualDomain !== previousManualDomain);
@@ -8138,6 +8286,10 @@ releaseTodoAssignmentEditLock(db, previousTodo, user, editLockToken);
       sendJson(res, 409, { code: error.code, error: error.message });
       return;
     }
+    if (error.code === "ATTACHMENT_UNAVAILABLE" || error.code === "INVALID_IMAGE_EDIT") {
+      sendJson(res, error.status, { code: error.code, error: error.message, photoId: error.photoId });
+      return;
+    }
     if ([400, 413].includes(error.status)) { sendJson(res, error.status, { error: error.message }); return; }
     console.error("API napaka:", error);
     const message = NODE_ENV === "production" ? "Napaka na strežniku." : (error.message || "Napaka na strežniku.");
@@ -8294,12 +8446,14 @@ async function start() {
     console.log(`Shranjevanje: lokalna datoteka ${dbFile}`);
   }
 
+  resumableUpload.cleanup().catch(error => console.error("Obnova delov prilog ni uspela:", error.code));
   const server = http.createServer((req, res) => {
     if (req.url.startsWith("/api/")) {
       // Media uploads only stage a protected attachment; they do not alter an
       // event until its form is saved. Do not hold the global mutation queue
       // while a large body is streaming or while an image is being converted.
-      const streamedMediaUpload = req.method === "POST" && (/^\/api\/todos\/(?:video|image|pdf)(?:[/?]|$)/).test(req.url);
+      const streamedMediaUpload = /^\/api\/uploads\/(?:image|video|pdf)\/[a-fA-F0-9-]{36}(?:\?|$)/.test(req.url)
+        || req.method === "POST" && (/^\/api\/todos\/(?:video|image|pdf)(?:[/?]|$)/).test(req.url);
       // An edit lock changes only the short-lived in-memory lock map.  It is
       // not an undoable business change and must never wait behind a slow
       // save, image processing, backup or another serialized mutation.
@@ -8329,6 +8483,11 @@ async function start() {
   server.requestTimeout = 15 * 60_000;
   server.headersTimeout = 65_000;
   server.keepAliveTimeout = 5_000;
+  server.once("close", startAuthMaintenance({
+    pruneMemory: pruneAuthMemory,
+    pruneStorage: pruneAuthStorage,
+    onError: error => console.error("Čiščenje pretečenih sej ni uspelo:", error.code || "napaka")
+  }));
   if (OPERATIONAL_MONITOR_ENABLED) startOperationalMonitor();
   if (NODE_ENV === "production" && process.env.DISABLE_GOOGLE_CALENDAR_SYNC !== "true") googlePlanningCalendar.start();
 
@@ -8588,6 +8747,18 @@ const {
     }
 });
 
+// Chunks are not event attachments and must not enter the media backup.
+// The final stream uses the same content checks, PG lease and serialization
+// as a normal upload. Authentication and CSRF were checked for this request.
+const resumableUpload = require("./resumable-upload").createResumableUpload({
+  directory: path.join(NODE_ENV === "production" && !process.env.DATA_DIR ? "/var/lib/indus-ure" : dataDir, ".upload-parts"),
+  maxBytes: kind => config().uploads[kind + "MaxMb"] * 1048576,
+  finish: (req, { kind, stream, size }) => {
+    req.indusUploadStream = stream;
+    req.indusUploadSize = size;
+    return handleAttachmentUpload(req, req.indusUploadResponse, { pathname: "/api/todos/" + kind });
+  }
+});
 const calendarSyncStore = createCalendarSyncStore({ databaseUrl: DATABASE_URL, file: path.join(dataDir, "planning-calendar-private.json") });
 const googlePlanningCalendar = createGooglePlanningCalendar({
   store: calendarSyncStore, readDb: readDbAsync, baseUrl: PUBLIC_BASE_URL,
@@ -8601,7 +8772,8 @@ const googlePlanningCalendar = createGooglePlanningCalendar({
   }
 });
 const handleAbsences = createAbsenceHttp({ requireUser, readRequestDb, readBody, writeDbAsync, sendJson, recordAuditLog });
-const handleTaskGroups = createTaskGroupHttp({ requireUser, readRequestDb, readBody, writeDbAsync, sendJson, recordAuditLog, sharedManualOrderBefore });
+const handleTaskGroups = createTaskGroupHttp({ requireUser, readRequestDb, readBody, writeDbAsync, sendJson, recordAuditLog,
+  sharedManualOrderBefore, prepareGroupSchedule, visibleTodosForUser });
 const calendarHttp = createCalendarHttp({
   service: googlePlanningCalendar, requireUser, sendJson, sendText, readBody, googleClient, googleReady,
   ownerEmail: GOOGLE_DRIVE_OWNER_EMAIL, baseUrl: PUBLIC_BASE_URL,
@@ -8731,6 +8903,7 @@ module.exports = {
   importedTodoWasEdited,
   entryForUserRole,
   createSession,
+  pruneAuthMemory,
   normalizeDb,
   readDbAsync,
   migratePostgresNormalization,
@@ -8772,8 +8945,6 @@ module.exports = {
   googleWorkspaceFileInfo,
   cleanTodoDriveFiles,
   validateTodo,
-  timeEntryConflictForWorker,
-  timeEntryConflictMessage,
   auditLogCsv,
   workerPayrollXlsxEntries,
   workerPayrollXlsxReport,

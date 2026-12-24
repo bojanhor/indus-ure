@@ -33,6 +33,7 @@ function testDb() {
 
 test("izbrisano skrije cel skupni dogodek in ga obnovi brez izgube priloge", () => {
   const db = testDb();
+  for (const todo of db.todos) todo.revisionHistory = [{ snapshot: { title: "Pred spremembo" } }];
   trashTodoGroup(db, db.todos[0], actor, "2026-07-01T10:00:00.000Z");
   assert.equal(db.todos.every(isTrashedTodo), true);
   assert.equal(visibleTodosForUser(db, actor).length, 0);
@@ -40,10 +41,16 @@ test("izbrisano skrije cel skupni dogodek in ga obnovi brez izgube priloge", () 
   assert.equal(trashed.length, 1);
   assert.equal(trashed[0].id, "assignment-a");
   assert.equal(trashed[0].assigneeIds.length, 2);
+  for (const user of [actor, { id: "ibro", role: "worker" }]) {
+    const [item] = visibleTrashedTodosForUser(db, user);
+    assert.equal("history" in item, false);
+    assert.equal("revisionHistory" in item, false);
+  }
   assert.equal(trashed[0].restoreUntil, "2026-07-31T10:00:00.000Z");
   assert.equal(Object.keys(db.attachments).length, 1);
 
   restoreTrashedTodoGroup(db, db.todos[1], actor, "2026-07-02T10:00:00.000Z");
+  assert.equal(db.todos[0].revisionHistory[0].snapshot.title, "Pred spremembo");
   assert.equal(db.todos.some(isTrashedTodo), false);
   assert.equal(visibleTodosForUser(db, actor).length, 2);
   assert.equal(Object.keys(db.attachments).length, 1);
@@ -100,4 +107,21 @@ test("nepotrjeno čiščenje ohrani aplikacijsko Drive prilogo", () => {
   const result = purgeExpiredTrashedTodoGroups(db, Date.parse("2026-02-01T00:00:00.000Z"));
   assert.deepEqual(result, { groups: 0, todos: 0, attachments: 0, adHocClients: 0 });
   assert.equal(db.todos.length, 2);
+});
+
+test("financial holds protect the full expired trash group, including attachments", () => {
+  for (const hold of [
+    { payrolls: [{ id: "p", workerId: "ibro", status: "paid", lines: [{ todoId: "assignment-b" }] }] },
+    { clientBills: [{ id: "bill", status: "confirmed", eventIds: ["event-1"] }] },
+    { settlementCorrections: [{ type: "worker", status: "pending", todoId: "assignment-b" }] },
+    { settlementCorrections: [{ type: "client", status: "pending", eventId: "event-1" }] }
+  ]) {
+    const db = testDb();
+    trashTodoGroup(db, db.todos[0], actor, "2026-01-01T00:00:00.000Z");
+    Object.assign(db, hold);
+    const before = structuredClone(db);
+    const result = purgeExpiredTrashedTodoGroups(db, Date.parse("2028-02-01T00:00:00Z"), [{ id: "event-1" }]);
+    assert.equal(result.groups, 0);
+    assert.deepEqual(db, before);
+  }
 });

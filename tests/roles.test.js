@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
+const { pruneExpiredSessions, startAuthMaintenance } = require("../outputs/auth-maintenance");
 
 const {
   ENTRY_EDIT_LOCK_TTL_MS,
@@ -23,6 +24,7 @@ const {
   sharedManualTodoGroups,
   preserveTimeEntrySourceProject,
   createSession,
+  pruneAuthMemory,
   buildPayrollSnapshot,
   upsertSettlementCorrections,
   buildClientBillSnapshot,
@@ -82,9 +84,7 @@ const {
   visibleEntriesForUser,
   visibleTodosForUser,
   payrollMinutesForTodo,
-  validateTodo,
-  timeEntryConflictForWorker,
-  timeEntryConflictMessage
+  validateTodo
 } = require("../outputs/server");
 
 const boss = { id: "bojan", role: "boss" };
@@ -325,6 +325,67 @@ test("seje preživijo restart in v bazi ne hranijo dejanskega žetona", () => {
   assert.equal(sessionForToken(restoredDb, token, now + SESSION_TTL_MS), null);
   assert.equal(revokeSession(restoredDb, token), true);
   assert.equal(sessionForToken(restoredDb, token, now + 3), null);
+});
+
+test("Samodejno čiščenje odstrani le potekle seje in pozabljene zaklepe, tudi brez nove prijave", () => {
+  const data = {};
+  const created = 10_000;
+  const expired = createSession(data, "ibro", created);
+  const current = createSession(data, "bojan", created + 1);
+  const expires = created + SESSION_TTL_MS;
+  const active = { ...sessionForToken(data, current, expires) };
+  assert.equal(pruneExpiredSessions(data.sessions, expires - 1), 0);
+  assert.equal(pruneExpiredSessions(data.sessions, expires), 1);
+  assert.equal(pruneExpiredSessions(data.sessions, expires), 0);
+  assert.equal(sessionForToken(data, expired, expires - 1), null);
+  assert.deepEqual(sessionForToken(data, current, expires), active);
+
+  for (const [acquire, find, release, ttl] of [
+    [acquireTodoEditLock, activeTodoEditLock, releaseTodoEditLock, TODO_EDIT_LOCK_TTL_MS],
+    [acquireEntryEditLock, activeEntryEditLock, releaseEntryEditLock, ENTRY_EDIT_LOCK_TTL_MS]
+  ]) {
+    acquire("forgotten", worker, "", expires - ttl);
+    const lease = acquire("renewed", boss, "", expires - ttl + 1);
+    pruneAuthMemory(expires);
+    // Looking up the previous instant proves the old lock is actually gone,
+    // not just ignored by the normal lazy expiry check.
+    assert.equal(find("forgotten", expires - 1), null);
+    assert.equal(find("renewed", expires).token, lease.token);
+    assert.equal(release("renewed", boss, lease.token, expires), true);
+  }
+});
+
+test("Čiščenje sej med zasedenostjo ne ustvarja čakalne vrste in po napaki poskusi znova", async t => {
+  const timers = new Map(), errors = [];
+  t.mock.method(global, "setInterval", (callback, ms) => {
+    timers.set(ms, callback);
+    return { ms, unref() {} };
+  });
+  t.mock.method(global, "clearInterval", timer => timers.delete(timer.ms));
+  let release, runs = 0, sweeps = 0;
+  const blocked = new Promise(resolve => { release = resolve; });
+  const stop = startAuthMaintenance({
+    pruneMemory: () => { sweeps++; },
+    pruneStorage: async () => {
+      runs++;
+      if (runs === 1) await blocked;
+      if (runs === 2) throw Error("offline");
+    },
+    onError: error => errors.push(error.message)
+  });
+  assert.equal(runs, 1);
+  timers.get(60_000)();
+  await timers.get(600_000)();
+  assert.equal(sweeps, 1);
+  assert.equal(runs, 1);
+  release();
+  await new Promise(resolve => setImmediate(resolve));
+  await timers.get(600_000)();
+  await timers.get(600_000)();
+  assert.deepEqual(errors, ["offline"]);
+  assert.equal(runs, 3);
+  stop();
+  assert.equal(timers.size, 0);
 });
 
 test("delavec ne more upravljati tujih vnosov ali opravil", () => {
@@ -766,15 +827,20 @@ test("stari vnosi ne dobijo poti v službo, novi pa samo enkrat na dan", () => {
   assert.deepEqual(payroll.lines.map((line) => [line.todoId, line.commuteKm]), [["legacy", 0], ["new", 14]]);
 });
 
-test("nov vpis ur ne sme prekrivati obstoječega vpisa istega delavca", () => {
-  const db = {
-    users: { ibro: { id: "ibro", name: "Ibro" } },
-    todos: [{ id: "old", syncUser: "ibro", status: "execution", date: "2026-08-13", start: "08:00", end: "10:00", title: "Montaža" }]
-  };
-  const conflict = timeEntryConflictForWorker(db, { status: "execution", date: "2026-08-13", start: "09:45", end: "11:00" }, "ibro");
-  assert.equal(conflict?.id, "old");
-  assert.match(timeEntryConflictMessage(db, { status: "execution", date: "2026-08-13", start: "09:45", end: "11:00" }, "ibro"), /Montaža/);
-  assert.equal(timeEntryConflictForWorker(db, { status: "execution", date: "2026-08-13", start: "10:00", end: "11:00" }, "ibro"), null);
+test("vsi vpisi ur zahtevajo resničen datum in veljaven čas pred zaokroževanjem", () => {
+  for (const status of ["execution", "meal", "drive", "purchase"]) {
+    const base = { status, title: "Test", client: "Stranka", date: "2032-02-29", start: "23:45", end: "24:00" };
+    assert.equal(validateTodo(cleanTodo(base)), "");
+    for (const invalid of [
+      { date: "" }, { date: "2031-02-29" }, { endDate: "2032-02-30" },
+      { start: "" }, { end: "" }, { start: "", end: "" },
+      { start: "08:90" }, { start: "24:00" }, { end: "24:01" }, { end: "99:99" },
+      { end: "23:45" }, { end: "23:30" }, { start: "08:00", end: "08:01" }
+    ]) {
+      assert.ok(validateTodo(cleanTodo({ ...base, ...invalid })), status + " " + JSON.stringify(invalid));
+    }
+  }
+  assert.equal(validateTodo(cleanTodo({ title: "Brez termina", status: "open" })), "");
 });
 test("delna izplačila se seštejejo in zmanjšajo preostanek", () => {
   const db = { users: { ibro: { id: "ibro" } } };
@@ -1101,14 +1167,81 @@ test("arhivski cleanup po poteku hrambe izbriše cel dogodek, priloge in osirote
       { id: "partial-bojan", assignmentGroupId: "partial-project", archivedAt: "", photos: [], driveFiles: [] }
     ]
   };
-  const candidates = archiveRetentionCandidates(db, new Date("2026-07-21T12:00:00.000Z"));
+  db.clientBills = [
+    { id: "bill-old-client", clientId: "old-client", eventIds: ["old-project"], status: "confirmed" },
+    { id: "bill-current-client", clientId: "current-client", eventIds: ["new-project", "partial-project"], status: "confirmed" }
+  ];
+  for (const todo of db.todos) {
+    todo.status = "material";
+    todo.clientId ||= "current-client";
+    todo.archivedClientBillId = "bill-" + todo.clientId;
+  }
+  const now = new Date("2026-07-21T12:00:00.000Z");
+  const candidates = archiveRetentionCandidates(db, now);
   assert.deepEqual(candidates.groups.map((group) => group.id), ["old-project"]);
   assert.equal(candidates.groups[0].managedDriveFiles.length, 1);
-  const purged = purgeArchivedTodoGroups(db, candidates.groups);
+  const purged = purgeArchivedTodoGroups(db, candidates.groups, now);
   assert.deepEqual(purged, { groups: 1, todos: 2, attachments: 1, adHocClients: 1 });
   assert.deepEqual(db.todos.map((todo) => todo.id), ["new-project", "partial-ibro", "partial-bojan"]);
   assert.equal(db.attachments[attachmentId], undefined);
   assert.deepEqual(db.clients.map((client) => client.clientId), ["current-client"]);
+});
+
+test("archive retention clamps short months and never purges the cutoff itself", () => {
+  for (const [year, lastDay] of [[2027, 28], [2028, 29]]) {
+    const now = new Date(year + "-03-31T12:00:00.000Z");
+    const stamp = year + "-02-" + lastDay + "T12:00:00.000Z";
+    const db = {
+      settings: { archive: { retentionMonths: 1 } },
+      todos: [{ id: "a", status: "meal", syncUser: "ibro", archivedAt: stamp, archivedPayrollId: "p" }],
+      payrolls: [{ id: "p", status: "paid", workerId: "ibro", lines: [{ todoId: "a" }] }]
+    };
+    const candidates = archiveRetentionCandidates(db, now);
+    assert.equal(candidates.cutoffAt, stamp);
+    assert.equal(candidates.groups.length, 0);
+    db.todos[0].archivedAt = new Date(Date.parse(stamp) - 1).toISOString();
+    assert.equal(archiveRetentionCandidates(db, now).groups.length, 1);
+  }
+});
+
+test("archive purge rechecks every assignment, both settlements, corrections and trash before deleting", () => {
+  const now = new Date("2028-07-01T00:00:00Z");
+  const original = {
+    todos: ["ibro", "bojan"].map(syncUser => ({
+      id: syncUser, syncUser, assignmentGroupId: "shared", status: "execution", clientId: "jerin",
+      archivedAt: "2026-05-01T00:00:00Z", archivedPayrollId: "p-" + syncUser, archivedClientBillId: "bill"
+    })),
+    payrolls: ["ibro", "bojan"].map(workerId => ({
+      id: "p-" + workerId, workerId, status: "confirmed", lines: [{ todoId: workerId }]
+    })),
+    clientBills: [{ id: "bill", clientId: "jerin", status: "confirmed", eventIds: ["shared"] }],
+    settlementCorrections: []
+  };
+  const approved = archiveRetentionCandidates(original, now).groups;
+  assert.equal(approved.length, 1);
+  for (const change of [
+    db => { db.todos[1].trashedAt = "2028-06-30T00:00:00Z"; },
+    db => { db.todos[1].archivedAt = ""; },
+    db => { db.payrolls[1].status = "draft"; },
+    db => { db.payrolls[1].workerId = "former"; },
+    db => { db.clientBills[0].status = "cancelled"; },
+    db => { db.clientBills[0].clientId = "different-client"; },
+    db => { db.clientBills[0].confirmedAt = "2028-06-01T00:00:00Z"; },
+    db => db.settlementCorrections.push({ type: "worker", todoId: "bojan", status: "pending" }),
+    db => db.settlementCorrections.push({ type: "client", eventId: "shared", status: "pending" })
+  ]) {
+    const db = structuredClone(original);
+    change(db);
+    const before = structuredClone(db);
+    assert.equal(archiveRetentionCandidates(db, now).groups.length, 0);
+    assert.equal(purgeArchivedTodoGroups(db, approved, now).todos, 0);
+    assert.deepEqual(db, before);
+  }
+  const db = structuredClone(original);
+  assert.equal(purgeArchivedTodoGroups(db, approved, now).todos, 2);
+  assert.equal(purgeArchivedTodoGroups(db, approved, now).todos, 0);
+  assert.deepEqual(db.payrolls, original.payrolls);
+  assert.deepEqual(db.clientBills, original.clientBills);
 });
 
 test("completion request is private to its recipient and expires", () => {

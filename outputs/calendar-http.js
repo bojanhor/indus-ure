@@ -5,6 +5,9 @@ const { SCOPES } = require("./google-planning-calendar");
 
 function createCalendarHttp({ service, requireUser, sendJson, sendText, readBody, googleClient, googleReady, googleProfile, ownerEmail, baseUrl }) {
   const pending = new Map();
+  function prunePending(now = Date.now()) {
+    for (const [key, value] of pending) if (now - value.at > 10 * 60000) pending.delete(key);
+  }
   const canConnect = user => user.role === "boss" && String(user.email || "").toLowerCase() === ownerEmail;
   async function handle(req, res, url) {
     const callback = url.pathname === "/api/google/callback" && String(url.searchParams.get("state") || "").startsWith("planning:");
@@ -52,7 +55,7 @@ function createCalendarHttp({ service, requireUser, sendJson, sendText, readBody
     if (url.pathname === "/api/planning-calendar/auth" && req.method === "POST") {
       if (!canConnect(user)) { sendJson(res, 403, { error: "Google Koledar lahko poveže samo določeni službeni lastnik." }); return true; }
       if (!googleReady() || !baseUrl) { sendJson(res, 400, { error: "Google OAuth ali javni naslov aplikacije ni nastavljen." }); return true; }
-      for (const [key, value] of pending) if (Date.now() - value.at > 10 * 60000) pending.delete(key);
+      prunePending();
       const state = `planning:${crypto.randomBytes(24).toString("hex")}`;
       pending.set(state, { userId: user.id, sessionToken: String(req.indusSession?.tokenHash || req.indusSession?.csrfToken || ""), at: Date.now() });
       const auth = googleClient(req);
@@ -75,7 +78,7 @@ function createCalendarHttp({ service, requireUser, sendJson, sendText, readBody
     sendJson(res, 404, { error: "Pot koledarja ne obstaja." });
     return true;
   }
-  return { handle };
+  return { handle, prunePending };
 }
 
 module.exports = { createCalendarHttp };

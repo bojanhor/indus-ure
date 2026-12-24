@@ -56,6 +56,11 @@ test("existing project hours lookup is read-only, matches source group/day/worke
     assert.equal((await api(path)).data.entries.length, 2);
     assert.equal((await api(`/api/todos/${second.id}`, "DELETE")).status, 200);
     assert.deepEqual((await api(path)).data.entries.map(item => item.id), [first.id]);
+    // Settling a child does not lock the plan or future sibling entries.
+    const next = await create("More hours on the same project");
+    assert.notEqual(next.id, first.id);
+    assert.equal(next.sourceProjectTodoId, source.id);
+    assert.equal((await api(path)).data.entries.length, 2);
   } finally { await app.stop(); }
 });
 
@@ -161,13 +166,16 @@ test("selected bulk client transfer merges safely, creates adhoc clients, and Un
     let target = await create("Target existing", "Target", "23:00", "24:00");
     assert.equal(target.end, "24:00");
     const overlap = await api("/api/todos", "POST", { title: "Overlap", client: "Target", status: "execution", date: "2032-03-18", start: "23:30", end: "24:00", assigneeIds: ["ibro"], syncUser: "ibro" });
-    assert.equal(overlap.status, 409);
+    assert.equal(overlap.status, 200);
+    assert.equal(overlap.data.todos.find(t => t.title === "Overlap").end, "24:00");
     target = (await api(`/api/todos/${target.id}`)).data.todo;
     const move = await api("/api/todos/bulk-client", "POST", { eventIds: [first.assignmentGroupId || first.id], clientId: target.clientId, sourceClientId: first.clientId });
     assert.equal(move.status, 200, JSON.stringify(move.data));
     assert.equal(move.data.todos.find(t => t.id === first.id).clientId, target.clientId);
     assert.equal(move.data.todos.find(t => t.id === unselected.id).clientId, unselected.clientId);
-    assert.deepEqual(move.data.todos.find(t => t.id === target.id), target);
+    const { history, revisionHistory, ...listFields } = target;
+    assert.deepEqual(move.data.todos.find(t => t.id === target.id), { ...listFields, historyDeferred: true });
+    assert.deepEqual((await api(`/api/todos/${target.id}`)).data.todo, target);
     const undo = async () => {
       const journal = await api("/api/undo-journal");
       const action = journal.data.actions.find(a => a.canUndo);
@@ -244,6 +252,18 @@ test("API zavrne vpis ur brez stranke tudi pri urejanju in spremembi opravila v 
       const unchanged = await api(`/api/todos/${task.id}`, "GET");
       assert.equal(unchanged.data.todo.status, "open");
 
+      // Separate work, driving, procurement and meal entries may all share a time.
+      for (const status of ["execution", "drive", "purchase", "meal"]) {
+        const entry = { ...base, status, title: "Sočasno " + status, client: saved.client, clientId: saved.clientId };
+        for (const invalid of [{ end: "" }, { end: "12:65" }, { hoursNeedsReview: true }]) {
+          const rejected = await api("/api/todos", "POST", { ...entry, ...invalid });
+          assert.equal(rejected.status, 400, JSON.stringify(rejected.data));
+        }
+        const parallel = await api("/api/todos", "POST", entry);
+        assert.equal(parallel.status, 200, JSON.stringify(parallel.data));
+        const sameSlot = parallel.data.todos.filter(t => t.syncUser === userId && t.date === base.date && t.start === base.start && t.end === base.end);
+        assert.equal(sameSlot.filter(t => t.status === status).length, status === "execution" ? 2 : 1);
+      }
       const meal = await api("/api/todos", "POST", { ...base, status: "meal", start: "12:00", end: "12:30" });
       assert.equal(meal.status, 200, JSON.stringify(meal.data));
       assert.equal(meal.data.todos.find((todo) => todo.status === "meal" && todo.syncUser === userId).clientId, "");

@@ -21,7 +21,6 @@ function createTaskSave({
   escapeHtml,
   findTodoClient,
   finishTodoMutation,
-  firstFreeDayTimelineSlot,
   formatClientBillableHours,
   invalidTodoForm,
   isAdminView,
@@ -31,12 +30,12 @@ function createTaskSave({
   isNewTodoCreationDialog,
   manualClientBillableMinutes,
   markTodoDialogAttachmentsSaved,
+  showUnavailableAttachment,
   navigateTodoHistory,
   nextTodoOrder,
   normalizeClientName,
   normalizeTodoFormTimes,
   offlineTodoOps,
-  openDayTimeline,
   openHoursTodoFromCurrent,
   openTodoDialog,
   parseBillingNumber,
@@ -69,7 +68,6 @@ function createTaskSave({
   updateOfflineSyncNotice,
   updateTodoFormStatus,
   validateTodo,
-  validateTodoHoursClient,
   validationMessageForField,
   moduleValues
 }) {
@@ -105,6 +103,7 @@ async function saveTodoToServer(todo) {
       } catch (error) {
         if (!isNetworkError(error)) {
           resumeTodoLockHeartbeat(requestTodo.id, editLockToken);
+          showUnavailableAttachment(error, requestTodo.photos);
           throw error;
         }
         if (creating && requestTodo.targetTaskGroupId) throw Error("Povezava je prekinjena. Za shranjevanje dogodka v skupino poskusi znova.");
@@ -135,6 +134,7 @@ async function saveTodoTimeToServer(todo, start, end, date = todo.date) {
         });
         if (isCurrentTodoRevision(todoRevision)) {
           state.todos = data.todos;
+          if (Array.isArray(data.taskGroups)) state.taskGroups = data.taskGroups;
           refreshClientList();
         }
         announceQueuedLateTimeEntryReport(data);
@@ -209,6 +209,10 @@ async function deleteTodoFromServer(id) {
 function savedTodoFromDialogResponse(data, todo) {
       const candidates = Array.isArray(data?.todos) ? data.todos : state.todos;
       if (todo.id) return candidates.find((item) => item.id === todo.id) || null;
+      if (data?.createdEventId) {
+        const created = candidates.filter(item => item.assignmentGroupId === data.createdEventId);
+        return created.find(item => item.syncUser === todo.syncUser) || created[0] || null;
+      }
       return candidates
         .filter((item) => item.title === todo.title
           && item.client === todo.client
@@ -228,6 +232,12 @@ async function keepTodoDialogOpenAfterSave(data, todo, wasCreating) {
       }
       $("todoFormId").value = saved.id;
       $("todoCreateGroupHint").hidden = true;
+      if (todo.targetTaskGroupId) {
+        $("todoFormDate").value = saved.date || "";
+        $("todoFormEndDate").value = saved.endDate || saved.date || "";
+        $("todoFormEndDate").dataset.auto = String($("todoFormDate").value === $("todoFormEndDate").value);
+        syncTodoFormEndDate();
+      }
       state.todoFormPlanningDates = { date: $("todoFormDate").value, endDate: $("todoFormEndDate").value };
       state.todoCreationDraftCommitted = true;
       state.todoCreationDraftRestored = false;
@@ -255,7 +265,10 @@ async function saveTodoFromDialog({ closeAfterSave = true, handover = false } = 
         return;
       }
       if (state.todoDialogPhotos.some((photo) => photo.uploading)) {
-        return showFormValidationError($("todoForm"), "Počakaj, da se nalaganje videa konča, nato shrani opravilo.", $("todoFormAttachments"));
+        return showFormValidationError($("todoForm"), "Počakaj, da se nalaganje prilog konča, nato shrani opravilo.", $("todoFormAttachments"));
+      }
+      if (state.todoDialogPhotos.some(photo => photo.uploadError)) {
+        return showFormValidationError($("todoForm"), "Nekaterih prilog ni bilo mogoče naložiti. Poskusi znova ali odstrani neuspele priloge.", $("todoFormAttachments"));
       }
       normalizeTodoFormTimes();
       syncTodoFormEndDate();
@@ -331,18 +344,13 @@ async function saveTodoFromDialog({ closeAfterSave = true, handover = false } = 
       const initialDates = state.todoFormPlanningDates;
       const planningDateEdited = Boolean(existing && initialDates
         && (shownDates.date !== initialDates.date || shownDates.endDate !== initialDates.endDate));
-      // Keep derived dates out of storage on unrelated edits. A newly timed
-      // planning task needs an underlying date for its clock interval.
-      const dates = existing && !planningDateEdited && !isHoursEntry
-        && (existing.date || !($("todoFormStart").value || $("todoFormEnd").value))
-        ? { date: existing.date || "", endDate: existing.endDate || "" } : shownDates;
       const targetTaskGroupId = !id && state.todoCreateGroupId;
       const todo = {
         ...(existing || {}),
         id: id || undefined,
         start: $("todoFormStart").value,
         end: $("todoFormEnd").value,
-        ...dates,
+        ...shownDates,
         planningDateEdited,
         ...(targetTaskGroupId ? { targetTaskGroupId, clientMutationId: state.todoGroupCreateMutationId ||= createLocalUuid() } : {}),
         client: meal ? "" : client?.name || normalizeClientName($("todoFormClient").value),
@@ -375,9 +383,8 @@ async function saveTodoFromDialog({ closeAfterSave = true, handover = false } = 
         driveFiles: state.todoDialogDriveFiles,
         photos: state.todoDialogPhotos
       };
-      // Check before confirmations, optimistic closing and the automatic
-      // missing-time slot path, which intentionally skips full validation.
-      if (!validateTodoHoursClient(todo)) return;
+      // Incomplete time entries must stay in the editor, including offline.
+      if (!validateTodo(todo)) return;
       if (!id && selectedStatus === "execution" && sourceProjectTodoId && todo.date) {
         if (handover || !await confirmProjectHoursBeforeSave(todo)) return;
       }
@@ -416,36 +423,6 @@ async function saveTodoFromDialog({ closeAfterSave = true, handover = false } = 
         todo.photos = [];
         todo.driveFiles = [];
       }
-      if (isHoursEntry && (!todo.start || !todo.end)) {
-        if (handover) return false;
-        if (!todo.date) {
-          return invalidTodoForm("Za vpis delovnih ur izberi datum.", "todoFormDate");
-        }
-        showNotice("Za vpis ur nastavi uro od in do. Dodan je prvi prost enourni termin, ki ga lahko takoj popraviš v dnevnem pogledu.");
-        const slot = firstFreeDayTimelineSlot(todo.date);
-        const data = await saveTodoToServer({ ...todo, ...slot, hoursNeedsReview: true });
-        markTodoDialogAttachmentsSaved();
-        if (todo.status === "execution" && !meal) rememberClientVehicle(clientVehicle);
-        const saved = (data.todos || []).filter((item) => {
-          const sameSlot = item.date === todo.date && item.start === slot.start && item.end === slot.end && item.title === todo.title;
-          return sameSlot && (!state.todoHoursSourceId || item.sourceProjectTodoId === state.todoHoursSourceId);
-        }).sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")))[0];
-        state.dayTimelineHoursWarning = {
-          todoId: saved?.id || "",
-          assignmentGroupId: saved?.assignmentGroupId || "",
-          sourceId: state.todoHoursSourceId
-        };
-        state.todoHoursFixingTime = true;
-        if (!id) {
-          state.todoCreationDraftCommitted = true;
-          await clearTodoCreationDraft();
-        }
-        $("todoDialog").close();
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        openDayTimeline(todo.date);
-        return;
-      }
-      if (!validateTodo(todo)) return;
       if (todo.status === "execution" && !meal) {
         const missingClientKm = Number(todo.clientKm || 0) === 0;
         const missingWorkerKm = Number(todo.billingKm || 0) === 0;
@@ -471,7 +448,14 @@ async function saveTodoFromDialog({ closeAfterSave = true, handover = false } = 
       // confirmations have already finished, so the editor can disappear
       // while the small write completes in the background. Project-hour
       // flows retain their completion hand-off until their write is finished.
-      const backgroundSave = Boolean(closeAfterSave && !state.todoHoursSourceId && !targetTaskGroupId && $("todoDialog").open);
+      // Closing before the write commits can discard pending uploads. Keep
+      // changed captions and new files in the editor if the write fails.
+      const photosChanged = todo.photos.length !== (existing?.photos?.length || 0)
+        || todo.photos.some((photo, index) => {
+          const saved = existing?.photos?.[index];
+          return photo.temporaryUpload || photo.data || photo.id !== saved?.id || photo.comment !== saved?.comment;
+        });
+      const backgroundSave = Boolean(closeAfterSave && !photosChanged && !state.todoHoursSourceId && !targetTaskGroupId && $("todoDialog").open);
       if (backgroundSave) {
         state.todoDialogBackgroundSave = true;
         $("todoDialog").close();
@@ -488,7 +472,7 @@ async function saveTodoFromDialog({ closeAfterSave = true, handover = false } = 
           clearTodoEditLockState();
         }
       }
-      markTodoDialogAttachmentsSaved();
+      markTodoDialogAttachmentsSaved(todo.photos, data.queued);
       if (todo.status === "execution" && !meal) rememberClientVehicle(clientVehicle);
       if (state.todoHoursSourceId) state.todoHoursSavedSourceId = state.todoHoursSourceId;
       if (!id) {
@@ -668,10 +652,7 @@ function installTaskSaveBindings1() {
         showNotice("Izvorno opravilo ni več na voljo.");
         return;
       }
-      await releaseTodoEditLockForDialog();
-      $("todoDialog").close();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      await openTodoDialog(source);
+      await openTodoDialog(source, { replaceCurrent: true });
     });
     $("shareTodoPdf").addEventListener("click", () => {
       const todo = state.todos.find(t => t.id === $("todoFormId").value);

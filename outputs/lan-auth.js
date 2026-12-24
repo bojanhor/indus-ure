@@ -54,6 +54,7 @@ function createLimiter() {
     }
   }
   return {
+    prune,
     allowed(address, email, now = Date.now()) {
       prune(now);
       return failures.size < 4096 && keys(address, email).every(key => (failures.get(key)?.length || 0) < 6);

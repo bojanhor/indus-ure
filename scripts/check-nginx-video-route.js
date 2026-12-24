@@ -19,6 +19,16 @@ for (const name of ["nginx-indus-ure.conf", "nginx-indus-ure-bootstrap.conf"]) {
   if (!/client_max_body_size\s+210m;/.test(videoLocation) || !/proxy_request_buffering\s+off;/.test(videoLocation)) {
     throw new Error(`${name} za video ne omogoča 200 MB pretočnega nalaganja.`);
   }
+  for (const [location, limit] of [["^~ /api/uploads/", "4m"], ["= /api/todos/image", "50m"]]) {
+    const block = config.split("location " + location + " {")[1]?.split("}")[0] || "";
+    for (const directive of [
+      "client_max_body_size " + limit, "client_body_timeout 15m", "proxy_request_buffering off",
+      "proxy_http_version 1.1", "proxy_pass http://127.0.0.1:8123", "include /etc/nginx/proxy_params",
+      "proxy_send_timeout 15m", "proxy_read_timeout 15m"
+    ]) {
+      if (!block.includes(directive + ";")) throw new Error(name + ": " + location + " nima pravila " + directive);
+    }
+  }
 }
 
-console.log("Nginx video route: OK");
+console.log("Nginx attachment routes: OK");

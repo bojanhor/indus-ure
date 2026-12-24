@@ -4,7 +4,7 @@ const assert = require("assert/strict");
 const fs = require("fs");
 const path = require("path");
 const test = require("node:test");
-const { dumpConsistentDatabase, upsertReadableCsv } = require("../scripts/backup-indus-ure");
+const { dumpConsistentDatabase, upsertReadableCsv, mediaManifest, checkMediaIntegrity, verifyLocalArchive, restoreGuide } = require("../scripts/backup-indus-ure");
 const { renderReadableCsv, durationMinutes, STATUS_LABELS } = require("../scripts/backup-readable-csv");
 const { finished } = require("node:stream/promises");
 const { sendBrowserBackup, extractBrowserRestoreZip, installRestoredMedia } = require("../outputs/server");
@@ -76,6 +76,107 @@ test("unverified or failed backups never run cleanup or masquerade as cleanup wa
   assert.equal(backupCleanupIssue({ status: "success" }), null); // legacy records
 });
 
+test("recovery media checks staged originals against SQL sizes and SHA-256 but thumbnails only against presence", async t => {
+  const root = fs.mkdtempSync(path.join(require("os").tmpdir(), "indus-media-check-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const data = Buffer.from([1, 2, 3, 4]);
+  const id = require("node:crypto").createHash("sha256").update(data).digest("hex");
+  const index = [
+    { id, storage_key: "objects/photo", thumbnail_key: "thumb", byte_size: "4" },
+    { id: "legacy", storage_key: "pdf", thumbnail_key: "", byte_size: "2" }
+  ];
+  fs.mkdirSync(path.join(root, "objects"));
+  fs.writeFileSync(path.join(root, "objects", "photo"), data);
+  fs.writeFileSync(path.join(root, "thumb"), "thumbnail");
+  fs.writeFileSync(path.join(root, "pdf"), "ok");
+  fs.writeFileSync(path.join(root, "concurrent-upload"), "extra");
+  const mediaIntegrity = checkMediaIntegrity(index, await mediaManifest(root));
+  assert.equal(mediaIntegrity.status, "ok");
+  assert.equal(mediaIntegrity.expectedAttachments, 2);
+  assert.equal(mediaIntegrity.expectedThumbnails, 1);
+  assert.equal(mediaIntegrity.checkedOriginalHashes, 1);
+  assert.equal(mediaIntegrity.checkedOriginalSizes, 2);
+  const steps = [];
+  const result = await runBackupRetention({ ...verifiedBackup(), mediaIntegrity }, {
+    drive: async () => steps.push("drive"), local: async () => steps.push("local"), media: async () => steps.push("media")
+  });
+  assert.deepEqual(steps, ["drive", "local", "media"]);
+  assert.equal(backupCleanupIssue(result), null);
+  fs.writeFileSync(path.join(root, "objects", "photo"), "oops");
+  const changed = checkMediaIntegrity(index, await mediaManifest(root));
+  assert.equal(changed.status, "warning");
+  assert.equal(changed.hashMismatches, 1);
+  assert.equal(changed.sizeMismatches, 0);
+  assert.equal(changed.affectedAttachments, 1);
+});
+
+test("missing and damaged files produce an aggregate warning, preserve proof and rotation but skip physical media cleanup", async () => {
+  const mediaIntegrity = checkMediaIntegrity([
+    { id: "a".repeat(64), storage_key: "private-photo", thumbnail_key: "private-thumb", byte_size: "4" },
+    { id: "b".repeat(64), storage_key: "empty", thumbnail_key: "empty-thumb", byte_size: "4" },
+    { id: "legacy", storage_key: "unknown", byte_size: "0" },
+    { id: "legacy2", storage_key: "ok", byte_size: "2" }
+  ], [
+    { path: "empty", bytes: 0, sha256: "c".repeat(64) }, { path: "empty-thumb", bytes: 0 },
+    { path: "unknown", bytes: 1 }, { path: "ok", bytes: 2 }
+  ]);
+  assert.deepEqual(mediaIntegrity, {
+    status: "warning", expectedAttachments: 4, expectedThumbnails: 2, affectedAttachments: 3,
+    missingOriginals: 1, missingThumbnails: 1, emptyOriginals: 1, emptyThumbnails: 1,
+    checkedOriginalSizes: 2, checkedOriginalHashes: 1, sizeMismatches: 1, hashMismatches: 1,
+    unverifiableOriginals: 1
+  });
+  for (const failDrive of [false, true]) {
+    const proof = verifiedBackup(), steps = [];
+    const result = await runBackupRetention({ ...structuredClone(proof), mediaIntegrity }, {
+      drive: async () => { steps.push("drive"); if (failDrive) throw new Error("Drive unavailable"); },
+      local: async () => steps.push("local"), media: async () => steps.push("media")
+    });
+    for (const key of Object.keys(proof)) assert.deepEqual(result[key], proof[key]);
+    assert.deepEqual(steps, failDrive ? ["drive"] : ["drive", "local"]);
+    assert.equal(result.cleanupStatus, "warning");
+    assert.equal(result.driveRetention.status, failDrive ? "failed" : "success");
+    assert.equal(result.localRetention.status, failDrive ? "skipped" : "success");
+    assert.equal(result.mediaCleanup.status, "skipped");
+    assert.equal(result.mediaCleanup.removed, 0);
+    const issue = backupCleanupIssue(result);
+    assert.equal(issue.code, failDrive ? "backup-media-and-cleanup-warning" : "backup-media-integrity-warning");
+    assert.equal(issue.severity, "warning");
+    assert.match(issue.message, /3 od 4 zapisov/);
+    assert.match(issue.message, /Manjkajoči izvirniki: 1, predogledi: 1/);
+    assert.match(issue.message, /Čiščenje prilog je preskočeno.*MEDIA_DIR/);
+    if (failDrive) assert.match(issue.message, /Drive unavailable/);
+    assert.doesNotMatch(JSON.stringify({ result, issue }), /private|legacy|[abc]{64}/);
+  }
+});
+
+test("archive verification streams past 16 MiB, checks the last line and still rejects a late tar failure", async () => {
+  const { Readable } = require("node:stream");
+  const { EventEmitter } = require("node:events");
+  const first = "database.dump\r\nsanitized-state.sql\ndogodki.csv\nvpisi-ur.csv\nmedia/\napplication/package.json\nRESTORE-INDUS-URE.txt\n";
+  function fakeTar(chunks, code = 0) {
+    return (command, args) => {
+      assert.equal(command, "tar");
+      assert.deepEqual(args, ["-tzf", "archive.tar.gz"]);
+      const child = new EventEmitter();
+      child.stdout = Readable.from(chunks);
+      child.stderr = Readable.from(code ? ["corrupt trailer"] : []);
+      child.stdout.once("end", () => child.emit("close", code));
+      return child;
+    };
+  }
+  function* largeListing() {
+    yield first;
+    const chunk = ("media/objects/" + "a".repeat(64) + ".jpg\n").repeat(1024);
+    for (let i = 0; i < 210; i++) yield chunk;
+    yield "manif";
+    yield "est.json";
+  }
+  await verifyLocalArchive("archive.tar.gz", fakeTar(largeListing()));
+  await assert.rejects(verifyLocalArchive("archive.tar.gz", fakeTar([first, "manifest.json.bak"])), /nima: manifest\.json/);
+  await assert.rejects(verifyLocalArchive("archive.tar.gz", fakeTar([first, "manifest.json\n"], 2)), /tar 2.*corrupt trailer/);
+});
+
 test("browser ZIP round-trips metadata and nested media through the actual exporter and importer", async t => {
   const root = fs.mkdtempSync(path.join(require("os").tmpdir(), "indus-browser-zip-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -115,15 +216,18 @@ test("browser restore retains live media and rejects conflicting immutable conte
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test("recovery dump and sanitized rows share one exported PostgreSQL snapshot", async () => {
+test("recovery dump, sanitized rows, CSV and attachment index share one exported PostgreSQL snapshot", async () => {
   const steps = [];
-  const client = { query: async sql => { steps.push(sql); return { rows: [{ snapshot: "qa-snapshot" }] }; }, release: () => steps.push("release") };
-  await dumpConsistentDatabase({ connect: async () => client }, "work", "dump", "state", {
+  const indexSql = "select id, storage_key, thumbnail_key, byte_size from indus_attachments";
+  const rows = [{ id: "qa", storage_key: "objects/qa", thumbnail_key: "thumb/qa", byte_size: "4" }];
+  const client = { query: async sql => { steps.push(sql); return { rows: sql === indexSql ? rows : [{ snapshot: "qa-snapshot" }] }; }, release: () => steps.push("release") };
+  const result = await dumpConsistentDatabase({ connect: async () => client }, "work", "dump", "state", {
     dump: async (work, dest, snapshot) => { assert.equal(snapshot, "qa-snapshot"); steps.push("dump"); },
     writeState: async connection => { assert.equal(connection, client); steps.push("state"); },
     writeCsv: async connection => { assert.equal(connection, client); steps.push("csv"); return []; }
   });
-  assert.deepEqual(steps, ["begin isolation level repeatable read read only", "select pg_export_snapshot() as snapshot", "dump", "state", "csv", "commit", "release"]);
+  assert.deepEqual(result, { readableCsv: [], mediaIndex: rows });
+  assert.deepEqual(steps, ["begin isolation level repeatable read read only", "select pg_export_snapshot() as snapshot", "dump", "state", "csv", indexSql, "commit", "release"]);
 });
 
 test("a failed recovery dump releases its transaction without publishing metadata", async () => {
@@ -136,6 +240,7 @@ test("a failed recovery dump releases its transaction without publishing metadat
 });
 
 test("recovery guide makes dump readable and restores with the application role", () => {
+  assert.match(restoreGuide(), /mediaIntegrity.*warning.*indus_attachments/);
   const source = fs.readFileSync(path.join(__dirname, "..", "scripts", "backup-indus-ure.js"), "utf8");
   assert.match(source, /chmod 0644 restore\/database\.dump restore\/sanitized-state\.sql/);
   assert.match(source, /pg_restore --no-owner --no-acl --role=indus_ure -d indus_ure restore\/database\.dump/);

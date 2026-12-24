@@ -7,7 +7,10 @@ const fs = require("fs");
 const fsp = fs.promises;
 const path = require("path");
 const crypto = require("crypto");
-const { execFile } = require("child_process");
+const { execFile, spawn } = require("child_process");
+const { once } = require("events");
+const { createInterface } = require("readline");
+const { finished } = require("stream/promises");
 const { promisify } = require("util");
 const { Pool } = require("pg");
 const { google } = require("googleapis");
@@ -108,6 +111,52 @@ async function mediaManifest(root) {
   return files.sort((a, b) => a.path.localeCompare(b.path));
 }
 
+// Compare the staged files, not a second read of live storage. Extra files
+// (e.g. concurrent uploads) are not evidence of a broken recovery snapshot.
+// Only counts may leave this function, never private media keys or hashes.
+function checkMediaIntegrity(index, files) {
+  const byPath = new Map(files.map(file => [file.path, file]));
+  const summary = {
+    status: "ok", expectedAttachments: index.length, expectedThumbnails: 0, affectedAttachments: 0,
+    missingOriginals: 0, missingThumbnails: 0, emptyOriginals: 0, emptyThumbnails: 0,
+    checkedOriginalSizes: 0, checkedOriginalHashes: 0, sizeMismatches: 0, hashMismatches: 0,
+    unverifiableOriginals: 0
+  };
+  for (const row of index) {
+    let affected = false;
+    const original = row.storage_key && byPath.get(row.storage_key);
+    if (!original) {
+      summary.missingOriginals++;
+      affected = true;
+    } else {
+      const expectedBytes = Number(row.byte_size);
+      // Old rows may have a default size of zero or a non-digest identifier.
+      const hasSize = Number.isSafeInteger(expectedBytes) && expectedBytes > 0;
+      const hasHash = /^[a-f0-9]{64}$/i.test(row.id);
+      if (original.bytes === 0) { summary.emptyOriginals++; affected = true; }
+      if (!hasSize && !hasHash) { summary.unverifiableOriginals++; affected = true; }
+      if (hasSize) {
+        summary.checkedOriginalSizes++;
+        if (original.bytes !== expectedBytes) { summary.sizeMismatches++; affected = true; }
+      }
+      if (hasHash) {
+        summary.checkedOriginalHashes++;
+        if (original.sha256 !== row.id.toLowerCase()) { summary.hashMismatches++; affected = true; }
+      }
+    }
+    // Thumbnails share the original's ID, not its bytes or checksum.
+    if (row.thumbnail_key) {
+      summary.expectedThumbnails++;
+      const thumbnail = byPath.get(row.thumbnail_key);
+      if (!thumbnail) { summary.missingThumbnails++; affected = true; }
+      else if (thumbnail.bytes === 0) { summary.emptyThumbnails++; affected = true; }
+    }
+    if (affected) summary.affectedAttachments++;
+  }
+  if (summary.affectedAttachments) summary.status = "warning";
+  return summary;
+}
+
 function sensitiveKey(key) {
   const value = String(key || "").toLowerCase();
   return value === "google" || value === "calendarfeeds" || value === "calendartoken" || /(token|password|secret|credential|authorization|cookie|session|private.?key)/.test(value);
@@ -144,9 +193,10 @@ async function dumpConsistentDatabase(pool, workDir, database, state, {
     const snapshot = (await client.query("select pg_export_snapshot() as snapshot")).rows[0].snapshot;
     await dump(workDir, database, snapshot);
     await writeState(client, state);
-    const readable = await writeCsv(client, workDir, metadata);
+    const readableCsv = await writeCsv(client, workDir, metadata);
+    const mediaIndex = (await client.query("select id, storage_key, thumbnail_key, byte_size from indus_attachments")).rows;
     await client.query("commit");
-    return readable;
+    return { readableCsv, mediaIndex };
   } catch (error) {
     await client.query("rollback");
     throw error;
@@ -158,15 +208,25 @@ function baseRestoreGuide() {
 }
 function restoreGuide() {
   return baseRestoreGuide().replace("Posodobljeno 11. 9. 2026.", "Posodobljeno 23. 10. 2026.")
+    .replace("2. Na ciljnem Ubuntu", "Pred obnovo preveri polje mediaIntegrity v manifest.json. Status warning pomeni, da del prilog manjka ali ga ni bilo mogoče potrditi. Primerjaj indus_attachments z mediaFiles in preveri izvorne datoteke ter starejše kopije. Preverjen prenos arhiva sam po sebi ne dokazuje popolnosti prilog. V starejših kopijah tega polja ni.\n\n2. Na ciljnem Ubuntu")
     + "\nBERLJIV PREGLED BREZ APLIKACIJE\nV arhivu sta dogodki.csv in vpisi-ur.csv, zajeta v ISTEM PostgreSQL posnetku kot baza. Zadnja izvoza sta tudi samostojni datoteki v isti mapi Google Drive; vedno preveri stolpca Izvoz (UTC) in ID varnostne kopije.\nOdpri ju z Excelom ali LibreOffice: UTF-8, locilo podpicje, narekovaj dvojni, decimalna vejica. Datumi so YYYY-MM-DD, ure lokalne Europe/Ljubljana; casovni zigi izvoza so UTC. Opisi ohranijo prelome vrstic. Besedilo, ki bi ga preglednica izvedla kot formulo, ima varnostni apostrof.\ndogodki.csv vsebuje vse ohranjene dogodke (eno vrstico na skupno opravilo), vpise ur, material, zapiske in stare koledarske vnose. Izvajalci so navedeni skupaj. vpisi-ur.csv vsebuje posamezne vpise dela, malice, voznje in nabave po delavcih.\nVkljucena sta arhiv in kos: filtriraj Stanje zapisa. Trajno izbrisanih dogodkov v novi kopiji ni; poisci starejsi arhiv. Priloge so v media/, niso vgrajene v CSV. CSV ni popolna obnova baze, zgodovine ali obracunov.\nVpisane ure so razlika od-do, ne koncni obracun place (malica, prevoz na delo, popravki in urne postavke se ne preracunavajo). Prazna numericna polja pomenijo, da vrednost ni vpisana; niso nicla. Minute/ure za stranko so predogled dogodka, pri garanciji 0, in niso ponovno sestevane pri vec izvajalcih. Stari koledarski vnosi so samo v dogodki.csv, da ne podvojijo ur. ID obracunov pomagajo prepoznati ze obracunane vpise.\nDatoteki sta zaupni poslovni evidenci. Ne spreminjaj njunih pravic deljenja. Samostojni datoteki se ob vsakem backupu posodobita; rocne opombe shrani v svojo kopijo. Ob napaki izvoza ostaneta prejsnji datoteki. Ce se ustavi nalaganje med datotekama, lahko kazeta razlicna ID kopije; uporabi par iz istega preverjenega arhiva.\n"
     + "\nHRAMBA KOPIJ\nGoogle Drive: največ 7 popolnih kopij – zadnja kopija za danes/včeraj/predvčeraj ter po ena zadnja kopija iz zadnjih 4 zaključenih tednov (ponedeljek–nedelja, Europe/Ljubljana). Dnevna in tedenska točka lahko uporabljata isti paket; v ponedeljek in torek je ob rednem kopiranju 6 paketov, ostale dni 7. Tretja tedenska točka se ohrani, da lahko postane četrta. To ni natančna drseča starost 7/14/28 dni. Manjkajoči tedni ostanejo prazni. Lokalno: nespremenjeno 7 dnevnih in 3 pred-objavne. Najmanj 3 popolne kopije, če so na voljo. Pred-objavna oznaka na Drivu ne podaljša hrambe.\nNastavitve: BACKUP_OFFSITE_RETENTION_MODE=daily3-weekly4-v1, BACKUP_OFFSITE_DELETE_APPROVED=true po izrecnem dovoljenju lastnika z dne 23. 10. 2026, BACKUP_LOCAL_RETENTION_DAYS=7, BACKUP_LOCAL_DEPLOYMENT_COPIES=3. Stari BACKUP_OFFSITE_RETENTION_DAYS in BACKUP_OFFSITE_DEPLOYMENT_COPIES ne veljata več. Trajni izbris je nepovraten in se izvede šele po preverjeni novi kopiji. CSV in navodila se ne brišejo.\nPodroben postopek in omejitve: application/OPERATIONS.md.\n";
 }
-async function verifyLocalArchive(file) {
-  const output = await execFileAsync("tar", ["-tzf", file], { maxBuffer: 16 * 1024 * 1024 });
-  const names = String(output.stdout || "").split(/\r?\n/).filter(Boolean);
-  for (const required of ["database.dump", "sanitized-state.sql", "dogodki.csv", "vpisi-ur.csv", "media", "application/package.json", "RESTORE-INDUS-URE.txt", "manifest.json"]) {
-    if (!names.some((name) => name === required || name.startsWith(`${required}/`))) throw new Error(`Lokalni recovery paket nima: ${required}.`);
-  }
+async function verifyLocalArchive(file, start = spawn) {
+  // Large media collections can have hundreds of thousands of paths. Drain
+  // the complete listing and check tar's exit even after all names were seen.
+  const missing = new Set(["database.dump", "sanitized-state.sql", "dogodki.csv", "vpisi-ur.csv", "media", "application/package.json", "RESTORE-INDUS-URE.txt", "manifest.json"]);
+  const tar = start("tar", ["-tzf", file], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  const listing = createInterface({ input: tar.stdout, crlfDelay: Infinity });
+  listing.on("line", name => {
+    missing.delete(name);
+    if (name.startsWith("media/")) missing.delete("media");
+  });
+  let detail = "";
+  tar.stderr.setEncoding("utf8").on("data", chunk => { detail += chunk.slice(0, 1024 - detail.length); });
+  const [[code, signal]] = await Promise.all([once(tar, "close"), once(listing, "close"), finished(tar.stderr)]);
+  if (code !== 0) throw new Error(`Preverjanje arhiva ni uspelo (tar ${signal || code}): ${detail.trim()}`);
+  if (missing.size) throw new Error(`Lokalni recovery paket nima: ${[...missing].join(", ")}.`);
 }
 
 function poolForDatabase() { return new Pool({ connectionString: DATABASE_URL, ssl: /localhost|127\.0\.0\.1/.test(DATABASE_URL) ? false : { rejectUnauthorized: false } }); }
@@ -310,7 +370,7 @@ async function main() {
     const archive = path.join(BACKUP_DIR, `indus-ure-recovery-${stamp()}.tar.gz`), checksumPath = `${archive}.sha256`;
     await fsp.mkdir(media, { recursive: true, mode: 0o700 });
     const createdAt = new Date().toISOString();
-    const readableCsv = await dumpConsistentDatabase(pool, work, database, state, { metadata: { backupId: id, createdAt } });
+    const { readableCsv, mediaIndex } = await dumpConsistentDatabase(pool, work, database, state, { metadata: { backupId: id, createdAt } });
     await copyMedia(media);
     await copyApplication(application);
     const configuration = require("../outputs/app-config").createAppConfig({
@@ -318,7 +378,9 @@ async function main() {
     }).get();
     await fsp.writeFile(path.join(work, "app-config.json"), JSON.stringify(configuration, null, 2), { mode: 0o600 });
     await fsp.writeFile(guide, restoreGuide(), { mode: 0o600 });
-    const manifest = { format: "indus-ure-recovery-v2", id, createdAt, readableCsv, application: "INDUS URE", database: "database.dump", sanitizedState: "sanitized-state.sql", media: "media", applicationSource: "application", configuration: "app-config.json", applicationSecretsIncluded: false, excluded: ["OAuth tokens", "password hashes", "active sessions", "ICS feed tokens", "server environment secrets"], mediaFiles: await mediaManifest(media), verification: ["local tar listing", "SHA-256 sidecar", "Google Drive size", "Google Drive MD5", "fresh Drive metadata read"], restore: "Follow RESTORE-INDUS-URE.txt." };
+    const mediaFiles = await mediaManifest(media);
+    const mediaIntegrity = checkMediaIntegrity(mediaIndex, mediaFiles);
+    const manifest = { format: "indus-ure-recovery-v2", id, createdAt, readableCsv, application: "INDUS URE", database: "database.dump", sanitizedState: "sanitized-state.sql", media: "media", applicationSource: "application", configuration: "app-config.json", applicationSecretsIncluded: false, excluded: ["OAuth tokens", "password hashes", "active sessions", "ICS feed tokens", "server environment secrets"], mediaFiles, mediaIntegrity, verification: ["local tar listing", "SHA-256 sidecar", "Google Drive size", "Google Drive MD5", "fresh Drive metadata read"], restore: "Follow RESTORE-INDUS-URE.txt." };
     await fsp.writeFile(manifestPath, JSON.stringify(manifest, null, 2), { mode: 0o600 });
     await execFileAsync("tar", ["-C", work, "-czf", archive, "database.dump", "sanitized-state.sql", "dogodki.csv", "vpisi-ur.csv", "media", "application", "app-config.json", "RESTORE-INDUS-URE.txt", "manifest.json"], { maxBuffer: 2 * 1024 * 1024 });
     await verifyLocalArchive(archive);
@@ -333,7 +395,7 @@ async function main() {
     // Publish only fully generated files AFTER the recovery archive is verified.
     // Updates retain IDs/sharing; no deletion and no accumulating daily CSV copies.
     for (const file of readableCsv) readableFiles.push(await upsertReadableCsv(drive, folderId, path.join(work, file.name), { ...file, backupId: id, createdAt }));
-    const result = { id, status: "success", createdAt: manifest.createdAt, readableFiles, recoveryFile: path.basename(archive), checksumFile: path.basename(checksumPath), bytes: archiveCheck.bytes, md5: archiveCheck.md5, sha256: checksum, driveFileId: archiveCheck.id, driveChecksumFileId: checksumCheck.id, driveFolderId: folderId, verified: { localArchive: true, driveSize: true, driveMd5: true, freshDriveRead: true, restoreInstructions: Boolean(instructions.id), readableCsv: readableFiles.length === 2 } };
+    const result = { id, status: "success", createdAt: manifest.createdAt, readableFiles, mediaIntegrity, recoveryFile: path.basename(archive), checksumFile: path.basename(checksumPath), bytes: archiveCheck.bytes, md5: archiveCheck.md5, sha256: checksum, driveFileId: archiveCheck.id, driveChecksumFileId: checksumCheck.id, driveFolderId: folderId, verified: { localArchive: true, driveSize: true, driveMd5: true, freshDriveRead: true, restoreInstructions: Boolean(instructions.id), readableCsv: readableFiles.length === 2 } };
     await runBackupRetention(result, {
       drive: () => manageDriveRetention(drive, folderId, { directory: BACKUP_DIR, verifiedBackup: result, policy: offsiteRetentionPolicy, allowPermanentDelete: process.env.BACKUP_OFFSITE_DELETE_APPROVED === "true" }),
       local: () => retainLocal(BACKUP_DIR, { verifiedBackup: result, policy: localRetentionPolicy }),
@@ -342,7 +404,7 @@ async function main() {
     await recordRun(pool, id, "success", result);
     // The app monitor reports cleanup warnings separately from backup failure.
     const cleanupIssue = backupCleanupIssue(result);
-    if (cleanupIssue) process.stderr.write(`INDUS URE backup cleanup warning: ${cleanupIssue.message}\n`);
+    if (cleanupIssue) process.stderr.write(`INDUS URE backup WARNING [${cleanupIssue.code}]: ${cleanupIssue.message}\n`);
     try { await clearBackupAlerts(pool); } catch (error) { process.stderr.write(`Backup alert cleanup failed: ${error.message}\n`); }
     process.stdout.write(`${JSON.stringify(result)}\n`);
   } catch (error) {
@@ -367,4 +429,4 @@ if (require.main === module) {
       .catch(error => { process.stderr.write(error.message + "\n"); process.exitCode = 1; });
   } else { process.stderr.write("Neveljavni argumenti. Za pregled uporabi --inspect-retention.\n"); process.exitCode = 1; }
 }
-module.exports = { dumpConsistentDatabase, dumpDatabase, writeSanitizedState, sanitize, restoreGuide, inspectOrMarkDriveRetention, upsertReadableCsv };
+module.exports = { dumpConsistentDatabase, dumpDatabase, writeSanitizedState, mediaManifest, checkMediaIntegrity, verifyLocalArchive, sanitize, restoreGuide, inspectOrMarkDriveRetention, upsertReadableCsv };

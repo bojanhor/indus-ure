@@ -1,6 +1,6 @@
 "use strict";
 
-function createAbsenceUi({ $, state, api, render, escapeHtml, showNotice, showAppConfirm, dateKey, activeWorkerId, closeModalBeforeTransition, openDayTimeline }) {
+function createAbsenceUi({ $, state, api, render, escapeHtml, showNotice, showAppConfirm, dateKey, activeWorkerId, showEditorModal, openDayTimeline }) {
   let current = null, saving = false, pendingLink = new URL(location.href).searchParams.get("absence");
   let returnDay = null;
   const dialog = $("absenceDialog");
@@ -11,7 +11,7 @@ function createAbsenceUi({ $, state, api, render, escapeHtml, showNotice, showAp
       return `<label><input type="checkbox" value="${escapeHtml(user.id)}" ${mandatory || selected.includes(user.id) ? "checked" : ""} ${mandatory || current?.canEdit === false ? "disabled" : ""}>${escapeHtml(user.name || user.id)}${mandatory ? " (vedno)" : ""}</label>`;
     }).join("");
   }
-  function open(item = null, date = dateKey(new Date())) {
+  function open(item = null, date = dateKey(new Date()), previous = null) {
     if (saving) return;
     current = item;
     const editable = !item || item.canEdit;
@@ -34,7 +34,7 @@ function createAbsenceUi({ $, state, api, render, escapeHtml, showNotice, showAp
     $("deleteAbsence").classList.toggle("hidden", !item || !editable);
     $("absenceError").textContent = "";
     viewers(item?.viewerIds || []);
-    dialog.showModal();
+    showEditorModal(dialog, previous);
   }
   async function mutate(remove = false) {
     if (saving || current?.canEdit === false) return;
@@ -47,7 +47,7 @@ function createAbsenceUi({ $, state, api, render, escapeHtml, showNotice, showAp
     try {
       const data = await api(`/api/absences${item ? `/${encodeURIComponent(item.id)}` : ""}`, { method: remove ? "DELETE" : item ? "PUT" : "POST", body: JSON.stringify(body) });
       state.absences = data.absences || [];
-      if (dialog.open) dialog.close();
+      if (dialog.open) closeAbsence();
       render();
       showNotice(remove ? "Odsotnost je izbrisana." : "Odsotnost je shranjena.");
     } catch (error) { $("absenceError").textContent = error.message; if (!dialog.open) showNotice(error.message); }
@@ -55,28 +55,29 @@ function createAbsenceUi({ $, state, api, render, escapeHtml, showNotice, showAp
   }
   $("absenceWorker").addEventListener("change", () => viewers());
   $("absenceDate").addEventListener("change", () => { if ($("absenceEndDate").value < $("absenceDate").value) $("absenceEndDate").value = $("absenceDate").value; });
-  $("closeAbsence").addEventListener("click", () => dialog.close());
+  $("closeAbsence").addEventListener("click", closeAbsence);
   $("saveAbsence").addEventListener("click", () => mutate());
   $("deleteAbsence").addEventListener("click", () => mutate(true));
   $("absenceForm").addEventListener("submit", event => { event.preventDefault(); mutate(); });
   for (const id of ["absenceEntryButton", "dayAbsenceButton"]) $(id).addEventListener("click", () => open(null, id === "dayAbsenceButton" ? state.dayTimelineDate : dateKey(new Date())));
-  $("todoCreationAbsence").addEventListener("click", async () => {
+  $("todoCreationAbsence").addEventListener("click", () => {
+    if (saving || !$("todoDialog").open) return;
     // Closing a new task preserves its draft through the existing close binding.
     // Do not turn an unfinished task into an absence or save a work entry.
     const date = $("todoFormDate").value || $("todoCreationTabs").dataset.date || dateKey(new Date());
     const back = state.todoDialogReturnDayDate ? { date: state.todoDialogReturnDayDate, viewSnapshot: state.todoDialogReturnDayView } : null;
     state.todoDialogReturnDayDate = "";
     state.todoDialogReturnDayView = null;
-    await closeModalBeforeTransition($("todoDialog"));
-    open(null, date);
+    open(null, date, $("todoDialog"));
     returnDay = back;
   });
-  dialog.addEventListener("close", async () => {
+  function closeAbsence() {
     const back = returnDay; returnDay = null;
-    if (!back) return;
-    await closeModalBeforeTransition(dialog);
-    if (!dialog.open && !$("todoDialog").open && !$("dayTimelineDialog").open) openDayTimeline(back.date, { viewSnapshot: back.viewSnapshot });
-  });
+    if (back && !$("todoDialog").open && !$("dayTimelineDialog").open) {
+      openDayTimeline(back.date, { viewSnapshot: back.viewSnapshot, previous: dialog });
+    } else if (dialog.open) dialog.close();
+  }
+  dialog.addEventListener("close", () => { if (!dialog.open) closeAbsence(); });
   function resume() {
     if (!pendingLink || !state.absencesLoaded) return;
     const id = pendingLink; pendingLink = "";

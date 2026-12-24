@@ -1,5 +1,6 @@
 "use strict";
 const PayrollTravel = require("./payroll-travel");
+const { cleanPaymentMutationId } = require("./payroll-rules");
 
 // settlement-service: explicit dependencies; factory creation has no I/O or UI effects.
 function createSettlementService({
@@ -652,11 +653,22 @@ function archiveRetentionMonthsForDb(db) {
 function archiveRetentionCandidates(db, now = new Date()) {
   const months = archiveRetentionMonthsForDb(db);
   const cutoff = new Date(now instanceof Date ? now.getTime() : new Date(now).getTime());
-  cutoff.setUTCMonth(cutoff.getUTCMonth() - months);
+  // Subtract calendar months without overflowing e.g. March 31 into March 3.
+  const day = cutoff.getUTCDate();
+  cutoff.setUTCMonth(cutoff.getUTCMonth() - months, 1);
+  const monthEnd = new Date(cutoff);
+  monthEnd.setUTCMonth(monthEnd.getUTCMonth() + 1, 0);
+  cutoff.setUTCDate(Math.min(day, monthEnd.getUTCDate()));
   const cutoffMs = cutoff.getTime();
+  const olderThanCutoff = value => Date.parse(String(value || "")) < cutoffMs;
+  const payrolls = confirmedPayrollByTodo(db);
+  const bills = confirmedClientBillByEvent(db);
+  const settled = (record, archivedId) => Boolean(record?.id && record.id === archivedId
+    && (!record.confirmedAt || olderThanCutoff(record.confirmedAt)));
   const byGroup = new Map();
   for (const todo of db.todos || []) {
-    if (isTrashedTodo(todo)) continue;
+    // Keep every assignment in the eligibility check: purge removes the
+    // entire group, including any rows still inside their trash grace period.
     const groupId = String(todo.assignmentGroupId || todo.id || "");
     if (!groupId) continue;
     const group = byGroup.get(groupId) || [];
@@ -666,8 +678,18 @@ function archiveRetentionCandidates(db, now = new Date()) {
   const groups = [];
   for (const [id, todos] of byGroup) {
     const fullyArchived = todos.length > 0 && todos.every((todo) => {
-      const archivedAt = new Date(String(todo.archivedAt || "")).getTime();
-      return Number.isFinite(archivedAt) && archivedAt < cutoffMs;
+      if (isTrashedTodo(todo) || !olderThanCutoff(todo.archivedAt) || pendingCorrectionsForTodo(db, todo).length) return false;
+      // Old archive markers alone are not evidence of a current settlement.
+      // A reopened/replaced bill or a different worker must stop deletion.
+      const needsClient = todoRequiresClientBilling(todo);
+      const bill = bills.get(id);
+      if (needsClient) {
+        if (!settled(bill, todo.archivedClientBillId)) return false;
+        if (bill.clientId && todo.clientId && bill.clientId !== todo.clientId) return false;
+      } else if (bill || todo.archivedClientBillId) return false;
+      if (["material", "note"].includes(todo.status)) return needsClient;
+      return ["execution", "meal", "drive", "purchase"].includes(todo.status)
+        && settled(payrolls.get(String(todo.id || "")), todo.archivedPayrollId);
     });
     if (!fullyArchived) continue;
     const managedDriveFiles = managedDriveFilesForTodos(todos);
@@ -676,8 +698,13 @@ function archiveRetentionCandidates(db, now = new Date()) {
   return { retentionMonths: months, cutoffAt: cutoff.toISOString(), groups };
 }
 
-function purgeArchivedTodoGroups(db, groups) {
-  const groupIds = new Set((groups || []).map((group) => String(group.id || "")).filter(Boolean));
+function purgeArchivedTodoGroups(db, groups, now = new Date()) {
+  const approved = new Set((groups || []).map(group => String(group?.id || "")).filter(Boolean));
+  // An approval is an upper bound, not a bypass for current eligibility.
+  const groupIds = new Set();
+  if (approved.size) for (const group of archiveRetentionCandidates(db, now).groups) {
+    if (approved.has(group.id)) groupIds.add(group.id);
+  }
   if (!groupIds.size) return { groups: 0, todos: 0, attachments: 0, adHocClients: 0 };
   const beforeTodos = (db.todos || []).length;
   const beforeAttachments = Object.keys(db.attachments || {}).length;
@@ -895,10 +922,19 @@ async function handleSettlements(req, res, url) {
         return true;
       }
       const body = await readBody(req);
-      const amount = nonnegativeNumber(body.amount, null, 1_000_000);
-      const note = String(body.note || "").trim().slice(0, 1_000);
-      if (amount === null || amount <= 0) {
-        sendJson(res, 400, { error: "Vnesi znesek delnega izplačila." });
+      const paymentId = cleanPaymentMutationId(body?.clientMutationId);
+      if (!paymentId) {
+        sendJson(res, 400, { error: "Manjka veljavna oznaka izplačila. Osveži stran in poskusi znova." });
+        return true;
+      }
+      const amount = ["string", "number"].includes(typeof body.amount) ? nonnegativeNumber(body.amount, null, 1_000_000) : null;
+      const note = typeof body.note === "string" ? body.note.trim() : "";
+      if (amount === null || amount <= 0 || amount !== Number(amount.toFixed(2))) {
+        sendJson(res, 400, { error: "Vnesi pozitiven znesek izplačila z največ dvema decimalkama." });
+        return true;
+      }
+      if ((body.note != null && typeof body.note !== "string") || note.length > 1_000) {
+        sendJson(res, 400, { error: "Opomba izplačila je lahko dolga največ 1000 znakov." });
         return true;
       }
       const db = await readRequestDb(req);
@@ -908,6 +944,22 @@ async function handleSettlements(req, res, url) {
         return true;
       }
       const current = normalizePayroll(db.payrolls[index], db);
+      // The serialized mutation queue makes the check and insert one operation.
+      // Check retries before the balance: the original POST may have paid in full.
+      for (const payroll of db.payrolls) {
+        if (payroll.deletedPaymentIds?.includes(paymentId)) {
+          sendJson(res, 409, { error: "To izplačilo je bilo izbrisano. Za novo izplačilo znova odpri obrazec." });
+          return true;
+        }
+        const existing = payroll.payments?.find(payment => payment.id.toLowerCase() === paymentId);
+        if (!existing) continue;
+        if (payroll.id !== current?.id || existing.createdBy !== user.id || existing.amount !== amount || existing.note !== note) {
+          sendJson(res, 409, { error: "Oznaka je že uporabljena za drugo izplačilo. Preveri obračun." });
+          return true;
+        }
+        sendJson(res, 200, { payroll: current, payrolls: payrollForUser(db, user) });
+        return true;
+      }
       if (!current || !["confirmed", "paid"].includes(current.status)) {
         sendJson(res, 409, { error: "Delno izplačilo je mogoče vpisati samo pri potrjenem obračunu." });
         return true;
@@ -917,7 +969,7 @@ async function handleSettlements(req, res, url) {
         return true;
       }
       const now = new Date().toISOString();
-      const payments = [...current.payments, { id: moduleValues.crypto.randomUUID(), amount, note, createdAt: now, createdBy: user.id, createdByName: user.name }];
+      const payments = [...current.payments, { id: paymentId, amount, note, createdAt: now, createdBy: user.id, createdByName: user.name }];
       const next = normalizePayroll({ ...current, payments, status: "confirmed", updatedAt: now, updatedBy: user.id, updatedByName: user.name }, db);
       if (next.remainingAmount <= 0.005) {
         next.status = "paid";
@@ -960,6 +1012,7 @@ async function handleSettlements(req, res, url) {
         ...current,
         status: "confirmed",
         payments: current.payments.filter((payment) => payment.id !== paymentId),
+        deletedPaymentIds: [...(current.deletedPaymentIds || []), paymentId],
         paidAt: "",
         paidBy: "",
         paidByName: "",
@@ -1248,7 +1301,7 @@ async function handleClientBillingFields(req, res, url) {
         return next;
       });
       await writeDbAsync(db);
-      sendJson(res, 200, { todos: visibleTodosForUser(db, user) });
+      sendJson(res, 200, { todos: visibleTodosForUser(db, user, { includeHistoryFor: assignmentIds }) });
       return true;
     }
     return false;

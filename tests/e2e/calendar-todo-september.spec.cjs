@@ -150,6 +150,7 @@ test("mobile weekday labels follow both date fields, shortcuts, clearing and sin
   await login(page);
   await page.locator("#newTodoButton").click();
   await page.locator("#todoFormDateTimeSection > summary").click();
+  await expect(page.locator("#todoFormEndDateField")).toBeVisible();
   await page.locator("#todoFormDate").fill("2026-09-28");
   await page.locator("#todoFormDate").dispatchEvent("change");
   await expect(page.locator("#todoFormDateWeekday")).toHaveText("(pon)");
@@ -174,6 +175,8 @@ test("mobile weekday labels follow both date fields, shortcuts, clearing and sin
   await page.getByRole("tab", { name: "Vpis ur", exact: true }).click();
   await expect(page.locator("#todoFormStatus")).toHaveValue("execution");
   await expect(page.locator("#todoFormDate")).toBeVisible();
+  await expect(page.locator("#todoFormEndDateField")).toBeHidden();
+  await expect(page.locator("#todoFormQuickTimeEnd")).toBeVisible();
   await page.locator("#todoFormDate").fill("2026-10-25");
   await page.locator("#todoFormDate").dispatchEvent("change");
   await expect(page.locator("#todoFormDateWeekday")).toHaveText("(ned)");
@@ -181,6 +184,7 @@ test("mobile weekday labels follow both date fields, shortcuts, clearing and sin
   await expect(page.locator("#todoFormEndDate")).toBeDisabled();
   await page.locator("#advanceTodoFormDate").click();
   await expect(page.locator("#todoFormDateWeekday")).toHaveText("(pon)");
+  await expect(page.locator("#todoFormEndDate")).toHaveValue("2026-10-26");
   await expect(page.locator("#todoFormEndDateWeekday")).toHaveText("(pon)");
   await page.locator("#closeTodoDialog").click();
   await expect(page.locator("#todoDialog")).toBeHidden();

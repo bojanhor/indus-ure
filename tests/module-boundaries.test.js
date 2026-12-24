@@ -72,7 +72,7 @@ test("feature HTTP handlers stop at authentication and never mutate on a denied 
   }
 });
 
-async function imageFixture(t) {
+async function imageFixture(t, processorError) {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "indus-image-module-"));
   t.after(() => fsp.rm(dir, { recursive: true, force: true }));
   let invalid = false, writeFails = false, writes = 0, response;
@@ -90,18 +90,64 @@ async function imageFixture(t) {
       MAX_TODO_IMAGE_BYTES: 1024, IMAGE_PROCESSOR: "test-image-processor",
       TODO_IMAGE_PROCESS_TIMEOUT_MS: 1000, TODO_IMAGE_DISPLAY_MAX_SIDE: 1920,
       TODO_IMAGE_THUMBNAIL_MAX_SIDE: 320, PENDING_ATTACHMENT_TTL_MS: 60000,
-      execFileAsync: async (_command, args) => fsp.writeFile(args[2].split("[")[0], invalid ? Buffer.from("invalid image") : jpeg)
+      execFileAsync: async (_command, args) => {
+        if (processorError) throw processorError;
+        await fsp.writeFile(args[2].split("[")[0], invalid ? Buffer.from("invalid image") : jpeg);
+      }
     }
   });
-  async function upload() {
+  async function upload(chunked = false) {
     const req = Readable.from([Buffer.from("test image input")]);
     req.method = "POST";
     req.headers = { "content-type": "image/png", "x-indus-file-name": "image.png", "content-length": "16" };
+    if (chunked) {
+      req.indusUploadStream = Readable.from([Buffer.from("test image input")]);
+      req.indusUploadSize = 16;
+      req.headers["content-length"] = "0";
+    }
     return api.handleAttachmentUpload(req, {}, new URL("http://localhost/api/todos/image"));
   }
   return { dir, db, upload, response: () => response, writes: () => writes,
     failImage: () => { invalid = true; }, failWrite: () => { writeFails = true; } };
 }
+
+test("direct and resumed images reject permanent errors without disclosing decoder output", async t => {
+  for (const [properties, expected] of [
+    [{ code: 1, stderr: "unsupported image" }, 400],
+    [{ killed: true }, 400],
+    [{ code: "ENOENT" }, 500],
+    [{ code: 1, stderr: "No space left on device" }, 503]
+  ]) {
+    const failure = Object.assign(new Error("private-path processor failed"), properties);
+    failure.stderr = "private-path: " + (failure.stderr || "");
+    const fixture = await imageFixture(t, failure);
+    for (const resumed of [false, true]) {
+      await assert.rejects(fixture.upload(resumed), error => {
+        assert.equal(error.status, expected);
+        assert.doesNotMatch(error.message, /private-path/);
+        return true;
+      });
+    }
+    assert.equal(fixture.writes(), 0);
+    assert.deepEqual(await fsp.readdir(path.join(fixture.dir, ".uploads")), []);
+  }
+});
+
+test("finalized chunks stage a separate grant without replacing an earlier photo's metadata", async t => {
+  const fixture = await imageFixture(t);
+  await fixture.upload();
+  const { photo: original } = fixture.response().body;
+  const metadata = fixture.db.attachments[original.attachmentId];
+  metadata.createdBy = "bojan";
+  metadata.createdByName = "Bojan";
+  const { photo } = await fixture.upload(true);
+  assert.equal(photo.attachmentId, original.attachmentId);
+  assert.notEqual(photo.uploadId, original.uploadId);
+  assert.equal(photo.createdBy, "ibro");
+  assert.equal(fixture.response().body.photo.uploadId, original.uploadId, "chunk completion controls its own response");
+  assert.deepEqual(fixture.db.attachments[photo.attachmentId], metadata);
+  assert.equal(fixture.db.pending[photo.attachmentId].length, 2);
+});
 
 test("image upload validates generated JPEGs and persists owned original/thumbnail metadata", async t => {
   const fixture = await imageFixture(t);
@@ -110,7 +156,9 @@ test("image upload validates generated JPEGs and persists owned original/thumbna
   assert.equal(status, 201);
   const attachment = fixture.db.attachments[body.photo.attachmentId];
   assert.equal(attachment.createdBy, "ibro");
-  assert.equal(fixture.db.pending[body.photo.attachmentId].userId, "ibro");
+  assert.deepEqual(fixture.db.pending[body.photo.attachmentId], [
+    { uploadId: body.photo.uploadId, userId: "ibro", expiresAt: body.photo.uploadExpiresAt }
+  ]);
   assert.equal(fs.existsSync(path.join(fixture.dir, attachment.storageKey)), true);
   assert.equal(fs.existsSync(path.join(fixture.dir, attachment.thumbnailKey)), true);
   assert.deepEqual(await fsp.readdir(path.join(fixture.dir, ".uploads")), []);

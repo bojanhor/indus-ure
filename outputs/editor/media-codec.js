@@ -66,16 +66,20 @@ function resizeImageAsDataUrl(file) {
             const canvas = document.createElement("canvas");
             canvas.width = Math.max(1, Math.round(image.width * scale));
             canvas.height = Math.max(1, Math.round(image.height * scale));
-            const context = canvas.getContext("2d");
-            context.drawImage(image, 0, 0, canvas.width, canvas.height);
-            resolve({
-              id: createLocalUuid(),
-              name: file.name,
-              data: canvasAsLimitedJpegDataUrl(canvas),
-              createdBy: state.user?.id || "",
-              createdByName: state.user?.name || "",
-              createdAt: new Date().toISOString()
-            });
+            try {
+              const context = canvas.getContext("2d");
+              context.drawImage(image, 0, 0, canvas.width, canvas.height);
+              resolve({
+                id: createLocalUuid(),
+                name: file.name,
+                data: canvasAsLimitedJpegDataUrl(canvas),
+                createdBy: state.user?.id || "",
+                createdByName: state.user?.name || "",
+                createdAt: new Date().toISOString()
+              });
+            } catch (error) {
+              reject(error);
+            }
           };
           image.onerror = () => reject(imageLoadError(file));
           image.src = reader.result;
@@ -114,9 +118,8 @@ async function createPdfThumbnail(data) {
         standardFontDataUrl: "/vendor/pdfjs/standard_fonts/",
         wasmUrl: "/vendor/pdfjs/wasm/"
       });
-      let pdfDocument = null;
       try {
-        pdfDocument = await loadingTask.promise;
+        const pdfDocument = await loadingTask.promise;
         const page = await pdfDocument.getPage(1);
         const original = page.getViewport({ scale: 1 });
         const scale = Math.min(2, 320 / Math.max(1, original.width), 420 / Math.max(1, original.height));
@@ -130,7 +133,9 @@ async function createPdfThumbnail(data) {
         await page.render({ canvasContext: context, viewport, background: "#ffffff" }).promise;
         return canvasAsLimitedJpegDataUrl(canvas, 95_000);
       } finally {
-        if (pdfDocument) await pdfDocument.destroy();
+        // The worker is created before the document promise resolves. A bad
+        // or password-protected PDF still has a loading task to dispose of.
+        await loadingTask.destroy();
       }
     }
 
@@ -143,15 +148,19 @@ async function createPdfThumbnailSafely(data) {
       }
     }
 
-async function todoAttachmentFromFile(file) {
+async function todoAttachmentFromFile(file, { onProgress, onThumbnail, upload } = {}) {
       const pdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
       if (pdf) {
-        const attachment = await moduleValues.uploadTodoPdfFile(file);
-        // No full document decoding on a phone merely for a large PDF card.
-        if (file.size <= 1_500_000) {
-          const data = await readFileAsDataUrl(file, "PDF datoteke ni bilo mogoče prebrati.");
-          attachment.thumbnailData = await createPdfThumbnailSafely(data.replace(/^data:[^;]*;base64,/, "data:application/pdf;base64,"));
-        }
+        // A preview is optional and independent of the upload. Never read a
+        // large PDF into memory just to display its first page on a phone.
+        const thumbnail = file.size <= 1_500_000
+          ? readFileAsDataUrl(file, "PDF datoteke ni bilo mogoče prebrati.")
+            .then(data => createPdfThumbnailSafely(data))
+            .then(data => { if (data) onThumbnail?.(data); return data; })
+            .catch(() => "")
+          : null;
+        const attachment = await moduleValues.uploadTodoPdfFile(file, onProgress, upload);
+        if (thumbnail) attachment.thumbnailData = await thumbnail;
         return attachment;
       }
       if (isSupportedImageFile(file)) return resizeImageAsDataUrl(file);

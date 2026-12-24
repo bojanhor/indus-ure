@@ -3,6 +3,7 @@ function createCreationDrafts({
   $,
   state,
   readCalculation,
+  renewDraftAttachments,
   offlineStoreRequest,
   openTodoDialog,
   selectedTodoFormAssignees,
@@ -97,10 +98,22 @@ function todoCreationDraftMode(todo = {}) {
 
 function persistableTodoCreationDraftPhotos(photos, { compact = false } = {}) {
       return (photos || [])
-        .filter((photo) => !photo?.uploading)
+        .filter(Boolean)
         .map((photo) => {
           const copy = { ...photo };
+          // A File only lives in the active editor. Keep the name and
+          // caption so a recovered draft can ask for that file again.
+          if (copy.uploading) {
+            delete copy.uploading;
+            copy.uploadError = "Nalaganje je bilo prekinjeno.";
+          }
           if (compact) {
+            if (copy.imageEdit && copy.data) {
+              // Never silently substitute the unmarked original if the rich
+              // IndexedDB copy was interrupted by a browser shutdown.
+              delete copy.imageEdit;
+              copy.uploadError = "Urejena slika ni dosegljiva v hitri kopiji osnutka. Izberi jo znova.";
+            }
             delete copy.data;
             delete copy.url;
             delete copy.thumbnailData;
@@ -139,13 +152,17 @@ function writeTodoCreationDraftFallback(record) {
       }
     }
 
-async function clearTodoCreationDraft(userId = state.user?.id) {
-      const key = todoCreationDraftKey(userId);
-      if (!key) return;
+function cancelScheduledDraftSave() {
       if (moduleValues.offlineTodoCreationDraftTimer) {
         clearTimeout(moduleValues.offlineTodoCreationDraftTimer);
         moduleValues.offlineTodoCreationDraftTimer = 0;
       }
+    }
+
+async function clearTodoCreationDraft(userId = state.user?.id) {
+      const key = todoCreationDraftKey(userId);
+      if (!key) return;
+      cancelScheduledDraftSave();
       localStorage.removeItem(key);
       try {
         await offlineStoreRequest(moduleValues.offlineTodoCreationDraftStore, "readwrite", (store) => store.delete(key));
@@ -154,8 +171,13 @@ async function clearTodoCreationDraft(userId = state.user?.id) {
       }
     }
 
-async function persistTodoCreationDraft() {
+async function persistTodoCreationDraft({ closing = false } = {}) {
+      // Only the explicit close handler can still read a closed form. It
+      // clears the live attachment arrays immediately after this call;
+      // pagehide, visibilitychange or a late click must not overwrite it.
+      if (closing ? $("todoDialog").open : !$("todoDialog").open) return;
       if (!isNewTodoCreationDialog()) return;
+      cancelScheduledDraftSave();
       const draft = todoCreationDraftFromForm();
       if (!todoCreationDraftHasContent(draft)) {
         await clearTodoCreationDraft();
@@ -165,20 +187,25 @@ async function persistTodoCreationDraft() {
       // before IndexedDB can finish writing.  The IndexedDB copy additionally
       // retains locally selected images and PDF files.
       writeTodoCreationDraftFallback(creationDraftStorageRecord(draft, { compact: true }));
+      renewDraftAttachments(state.todoDialogPhotos);
+      // Freeze the owner, timestamp and attachments before opening IndexedDB.
+      const record = creationDraftStorageRecord(draft);
       try {
-        await offlineStoreRequest(moduleValues.offlineTodoCreationDraftStore, "readwrite", (store) => store.put(creationDraftStorageRecord(draft)));
+        await offlineStoreRequest(moduleValues.offlineTodoCreationDraftStore, "readwrite", (store) => store.put(record));
       } catch {
         // The fallback above remains enough to restore the written fields.
       }
     }
 
 function scheduleTodoCreationDraftSave() {
-      if (!isNewTodoCreationDialog()) return;
-      if (moduleValues.offlineTodoCreationDraftTimer) clearTimeout(moduleValues.offlineTodoCreationDraftTimer);
-      moduleValues.offlineTodoCreationDraftTimer = window.setTimeout(() => {
+      if (!$("todoDialog").open || !isNewTodoCreationDialog()) return;
+      cancelScheduledDraftSave();
+      const timer = window.setTimeout(() => {
+        if (moduleValues.offlineTodoCreationDraftTimer !== timer) return;
         moduleValues.offlineTodoCreationDraftTimer = 0;
         persistTodoCreationDraft().catch(() => {});
       }, 300);
+      moduleValues.offlineTodoCreationDraftTimer = timer;
     }
 
 async function loadTodoCreationDraft(requestedMode = "") {
@@ -188,7 +215,7 @@ async function loadTodoCreationDraft(requestedMode = "") {
       try { localRecord = JSON.parse(localStorage.getItem(key) || "null"); } catch { localStorage.removeItem(key); }
       let indexedRecord = null;
       try { indexedRecord = await offlineStoreRequest(moduleValues.offlineTodoCreationDraftStore, "readonly", (store) => store.get(key)); } catch {}
-      const record = [localRecord, indexedRecord]
+      const record = [indexedRecord, localRecord]
         .filter((item) => item?.draft && Number(item.savedAt || 0) > 0)
         .sort((left, right) => Number(right.savedAt) - Number(left.savedAt))[0];
       if (!record) return null;
@@ -200,6 +227,13 @@ async function loadTodoCreationDraft(requestedMode = "") {
       if (requestedMode && mode !== requestedMode) return null;
       return {
         ...record.draft,
+        photos: (record.draft.photos || []).map(photo => {
+          if (photo.uploadId && Number(photo.uploadExpiresAt) <= Date.now() && (!photo.data || photo.imageEdit?.source.uploadId)) {
+            return { ...photo, uploading: false, uploadError: "Začasni prilogi je potekla veljavnost. Izberi jo znova." };
+          }
+          if (photo.attachmentId || photo.data || photo.url) return photo;
+          return { ...photo, uploading: false, uploadError: "Datoteka ni na voljo v osnutku. Izberi jo znova." };
+        }),
         _standaloneHours: mode === "hours",
         _materialEntry: mode === "material",
         _noteEntry: mode === "note",

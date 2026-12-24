@@ -29,7 +29,7 @@ async function mediaCandidates(mediaDir, references, now = Date.now()) {
   return candidates;
 }
 async function cleanupMedia(client, mediaDir, { proof, dryRun = false, now = Date.now() } = {}) {
-  if (!dryRun && (!proof || proof.status !== "success" || !proof.verified?.localArchive
+  if (!dryRun && (!proof || proof.status !== "success" || proof.mediaIntegrity?.status === "warning" || !proof.verified?.localArchive
       || !proof.verified?.driveMd5 || !proof.verified?.freshDriveRead || !proof.verified?.readableCsv
       || !Number.isFinite(Date.parse(proof.createdAt)) || Math.abs(now - Date.parse(proof.createdAt)) > 6 * 3600000)) {
     throw new Error("Čiščenje prilog zahteva svežo preverjeno recovery kopijo.");
@@ -46,14 +46,16 @@ async function cleanupMedia(client, mediaDir, { proof, dryRun = false, now = Dat
     // Same lock/order as save(): no metadata writer can race the reference scan.
     const revision = await client.query("select data from indus_meta where key = 'storage_revision' for update");
     if (revision.rowCount !== 1) throw new Error("Manjka migracija storage_revision; čiščenje ustavljeno.");
-    const values = [];
+    // Keep only the union of hashes between queries. Retaining every table's
+    // JSON here needlessly pins the full history until the disk scan starts.
+    const references = new Set();
     for (const table of TABLES) {
       const rows = await client.query(table === "indus_attachments"
         ? "select id, storage_key, thumbnail_key, data from indus_attachments"
         : `select data from ${table}`);
-      values.push(rows.rows);
+      for (const id of referencedMediaIds(rows.rows)) references.add(id);
     }
-    const candidates = await mediaCandidates(mediaDir, referencedMediaIds(values), now);
+    const candidates = await mediaCandidates(mediaDir, references, now);
     result.candidates = candidates.length;
     result.candidateBytes = candidates.reduce((sum, file) => sum + file.size, 0);
     const validateFile = async file => {

@@ -405,7 +405,29 @@ vizualno preverjeni računalniška in telefonska širina (ne fizični telefon).
 Fakture in skupni Nginx nista spremenjena. Devet moderate opozoril ob
 namestitvi nespremenjenih odvisnosti ostaja zunaj tega prikaznega popravka.
 
+## Datum skupine in njenih opravil
+
+V skupini brez datuma ima vsako opravilo svoj termin. Koledar pokaže
+datirana opravila na njihovih dnevih. Datirana skupina se v mesečnem
+pogledu pokaže kot ena razširljiva kartica. Njena celodnevna opravila
+prevzamejo celoten razpon, opravila z uro pa prvi dan in ohranijo svoje
+ure. Izrecen premik posameznega opravila na drug dan ga izloči samo iz
+datirane skupine. Ob odstranitvi datuma ali razpustitvi zadnji skupinski
+datumi ostanejo. Za povrnitev prejšnjih datumov uporabi Undo.
+
+Ob prvi nastavitvi datuma strežnik preveri vse aktivne člane. Če bi
+prepisal obstoječi datum, PUT vrne 409 `group_date_confirmation`.
+Urejevalnik šele po potrditvi ponovi zahtevek z `dateConfirmation`;
+spremenjen nabor prepisov zahteva novo potrditev. Skupina in datumi
+dodelitev se shranijo skupaj. Stari `inheritDate` ni več merodajen:
+za prikaz in izvoz velja `TaskGroups.effectiveTodo`, brez migracije ob
+branju. Regresije: `month-placement-api.test.js`, `google-calendar.test.js`
+in `task-groups.spec.cjs`.
+
 ## Organizacijske skupine opravil
+
+Spodaj je opis prvotne izdaje iz novembra 2026. Za veljavna pravila
+premikanja in dedovanja datumov glej [Datum skupine in njenih opravil](#datum-skupine-in-njenih-opravil).
 
 Skupine so neodvisne od strank in dodelitev. V pogledu »Ročno« imajo
 lastno nujnost in položaj; vrstni red znotraj skupine uporablja obstoječe

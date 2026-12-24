@@ -1,5 +1,5 @@
 "use strict";
-const { randomUUID } = require("node:crypto");
+const { randomUUID, createHash } = require("node:crypto");
 const groups = require("./task-groups");
 
 function newTaskGroupOwner(db, actor, rawOwnerId) {
@@ -28,7 +28,23 @@ function taskGroupRecord(db, user, fields, sharedManualOrderBefore, old = null) 
   return item;
 }
 
-function createTaskGroupHttp({ requireUser, readRequestDb, readBody, sendJson, writeDbAsync, recordAuditLog, sharedManualOrderBefore }) {
+// A worker can see only some assignments. Bind approval to the actual
+// overwrites, without returning the other workers' tasks to the browser.
+function dateConfirmationFor(entry, next) {
+  if (entry.group.date || !next.date) return "";
+  const changes = new Set();
+  for (const todo of entry.todos) {
+    const target = groups.withGroupDate(todo, next);
+    if (todo.date && !groups.sameDates(todo, target)) {
+      changes.add(JSON.stringify([groups.eventId(todo), todo.date, todo.endDate || todo.date, target.date, target.endDate]));
+    }
+  }
+  if (!changes.size) return "";
+  return createHash("sha256").update(JSON.stringify([entry.group.id, entry.group.revision, [...changes].sort()])).digest("hex");
+}
+
+function createTaskGroupHttp({ requireUser, readRequestDb, readBody, sendJson, writeDbAsync, recordAuditLog, sharedManualOrderBefore,
+  prepareGroupSchedule, visibleTodosForUser }) {
   return async (req, res, url) => {
     const match = /^\/api\/task-groups(?:\/([\w-]+))?$/.exec(url.pathname);
     if (!match) return false;
@@ -64,12 +80,30 @@ function createTaskGroupHttp({ requireUser, readRequestDb, readBody, sendJson, w
       if (!old && req.method === "POST") fields.ownerId = newTaskGroupOwner(db, user, body.ownerId);
       item = taskGroupRecord(db, user, fields, sharedManualOrderBefore, old);
     } catch (error) { sendJson(res, error.status || 400, { error: error.message }); return true; }
-    if (req.method === "PUT" && !groups.sameDates(old, item)) groups.freezeFollowers(db, entry);
+    const removing = req.method === "DELETE";
+    let updatedTodos = false;
+    if (old && (removing || !groups.sameDates(old, item))) {
+      // On clear/dissolve also persist the last effective dates of legacy members.
+      const target = !removing && item.date ? item : old;
+      const plan = prepareGroupSchedule(db, user, entry.todos, target);
+      if (plan.error) { sendJson(res, plan.status, { error: plan.error }); return true; }
+      const approval = !removing && dateConfirmationFor(entry, item);
+      if (approval && body.dateConfirmation !== approval) {
+        sendJson(res, 409, { code: "group_date_confirmation", dateConfirmation: approval,
+          error: "Nekatera opravila v skupini že imajo drug datum. Če nadaljuješ, bo datum skupine prepisal njihove datume. Ure ostanejo enake." });
+        return true;
+      }
+      if (plan.apply) {
+        plan.apply();
+        updatedTodos = true;
+      }
+    }
     db.taskGroups = (db.taskGroups || []).filter(group => group.id !== id);
     if (req.method !== "DELETE") db.taskGroups.push(item);
     recordAuditLog(db, { actor: user, action: req.method === "DELETE" ? "razpuščena skupina" : old ? "urejena skupina" : "ustvarjena skupina", targetType: "task-group", targetId: item.id });
     await writeDbAsync(db);
-    sendJson(res, old ? 200 : 201, { taskGroups: groups.visible(db, user), id: item.id });
+    sendJson(res, old ? 200 : 201, { taskGroups: groups.visible(db, user), id: item.id,
+      ...(updatedTodos ? { todos: visibleTodosForUser(db, user) } : {}) });
     return true;
   };
 }

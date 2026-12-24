@@ -35,6 +35,8 @@ function undoBusinessSnapshot(db = {}) {
   for (const key of moduleValues.UNDO_ARRAY_SNAPSHOT_KEYS) snapshot[key] = undoClone(db[key] || []);
   snapshot.attachments = Object.fromEntries(Object.entries(db.attachments || {}).map(([id, attachment]) => [id, undoAttachmentMetadata(attachment)]));
   for (const key of moduleValues.UNDO_VALUE_SNAPSHOT_KEYS) snapshot[key] = undoClone(db[key]);
+  // Upload leases belong to live forms, not to an undoable business change.
+  if (snapshot.settings) delete snapshot.settings.pendingAttachments;
   return snapshot;
 }
 
@@ -115,6 +117,53 @@ function normalizeUndoAttachmentPatch(raw) {
   return changes.length ? { changes } : null;
 }
 
+function undoPhotos(patch) {
+  const photos = [];
+  for (const key of ["todos", "debts"]) {
+    const changes = patch.arrays?.[key];
+    if (!changes) continue;
+    for (const item of changes.replace || changes.changes.map(change => change.before)) {
+      if (Array.isArray(item?.photos)) photos.push(...item.photos.filter(Boolean));
+    }
+  }
+  return photos;
+}
+
+function boundedUndoPatch(patch, existingLayers) {
+  const fits = () => Buffer.byteLength(JSON.stringify(patch)) <= moduleValues.UNDO_MAX_PATCH_BYTES;
+  const valid = edit => edit?.version === 1 && validTodoAttachmentId(edit.source?.attachmentId);
+  const layerLimit = 4 * 1024 ** 2;
+  if (existingLayers) {
+    // Already compacted: avoid serializing a large drawing once per
+    // assignee on every application read.
+    if (!Array.isArray(existingLayers) || !existingLayers.every(valid)
+      || Buffer.byteLength(JSON.stringify(existingLayers)) > layerLimit || !fits()) return null;
+    for (const { undoImageLayer: id } of undoPhotos(patch)) {
+      if (id !== undefined && (!Number.isInteger(id) || !existingLayers[id])) return null;
+    }
+    return { ...patch, imageEditLayers: existingLayers };
+  }
+  if (fits()) return patch;
+  // A shared event has one copy of each photo per assignment. Keep just
+  // one editable drawing per patch, outside the ordinary 512 KiB budget.
+  // Source hashes remain in the journal so media collection can see them.
+  const layers = [], indexByLayer = new Map();
+  for (const photo of undoPhotos(patch)) {
+    const edit = photo.imageEdit;
+    if (!edit) continue;
+    if (!valid(edit)) return null;
+    const serialized = JSON.stringify(edit);
+    if (!indexByLayer.has(serialized)) {
+      indexByLayer.set(serialized, layers.length);
+      layers.push(edit);
+    }
+    photo.undoImageLayer = indexByLayer.get(serialized);
+    delete photo.imageEdit;
+  }
+  if (!layers.length || !fits() || Buffer.byteLength(JSON.stringify(layers)) > layerLimit) return null;
+  return { ...patch, imageEditLayers: layers };
+}
+
 function normalizeUndoPatch(raw) {
   if (!raw || typeof raw !== "object" || Number(raw.version || 0) !== moduleValues.UNDO_JOURNAL_SCHEMA_VERSION) return null;
   const arrays = {};
@@ -134,7 +183,7 @@ function normalizeUndoPatch(raw) {
     ...(attachments ? { attachments } : {}),
     ...(Object.keys(values).length ? { values } : {})
   };
-  return Buffer.byteLength(JSON.stringify(patch), "utf8") <= moduleValues.UNDO_MAX_PATCH_BYTES ? patch : null;
+  return boundedUndoPatch(patch, raw.imageEditLayers);
 }
 
 function undoPatchFromSnapshots(beforeState = {}, afterState = {}) {
@@ -359,19 +408,31 @@ function restoreUndoArrayPatch(db, key, patch) {
 function restoreUndoPatch(db, patch) {
   const normalized = normalizeUndoPatch(patch);
   if (!normalized) throw new Error("Zgodovina za to dejanje ni več veljavna.");
+  if (normalized.imageEditLayers) for (const photo of undoPhotos(normalized)) {
+    if (photo.undoImageLayer === undefined) continue;
+    photo.imageEdit = normalized.imageEditLayers[photo.undoImageLayer];
+    delete photo.undoImageLayer;
+  }
   for (const key of moduleValues.UNDO_ARRAY_SNAPSHOT_KEYS) {
     if (normalized.arrays?.[key]) restoreUndoArrayPatch(db, key, normalized.arrays[key]);
   }
   if (normalized.attachments) {
     const attachments = { ...(db.attachments || {}) };
     for (const change of normalized.attachments.changes || []) {
+      if (db.settings?.pendingAttachments?.[change.id] && attachments[change.id]) continue;
       if (change.before === null) delete attachments[change.id];
       else attachments[change.id] = { ...(attachments[change.id] || {}), ...undoAttachmentMetadata(change.before), id: change.id };
     }
     db.attachments = attachments;
   }
   for (const key of moduleValues.UNDO_VALUE_SNAPSHOT_KEYS) {
-    if (normalized.values && Object.hasOwn(normalized.values, key)) db[key] = undoClone(normalized.values[key]);
+    if (!normalized.values || !Object.hasOwn(normalized.values, key)) continue;
+    const restored = undoClone(normalized.values[key]);
+    if (key === "settings") {
+      // Older journal records may contain an expired list. Never replace
+      // grants acquired by another editor after this action.
+      db.settings = { ...restored, pendingAttachments: db.settings?.pendingAttachments || {} };
+    } else db[key] = restored;
   }
 }
 
@@ -446,7 +507,20 @@ async function handleUndoJournal(req, res, url) {
         actorName: user.name || user.id
       };
       try {
+        const priorPayrolls = current.patch?.arrays?.payrolls
+          ? new Map(db.payrolls.map(payroll => [payroll.id, payroll])) : null;
         restoreUndoPatch(db, current.patch);
+        // A delayed POST must not recreate a payment the boss has just undone.
+        // Undoing a deletion, on the other hand, restores the original receipt.
+        if (priorPayrolls) for (const payroll of db.payrolls) {
+          const prior = priorPayrolls.get(payroll.id);
+          if (!prior || prior === payroll) continue;
+          const removed = new Set([...(prior.deletedPaymentIds || []), ...(payroll.deletedPaymentIds || [])]);
+          for (const payment of prior.payments || []) removed.add(payment.id);
+          for (const payment of payroll.payments || []) removed.delete(payment.id);
+          if (removed.size) payroll.deletedPaymentIds = [...removed];
+          else delete payroll.deletedPaymentIds;
+        }
         // Billing and archive flags are derived from confirmed payrolls and
         // client bills.  Recalculate them after every undo so an entry whose
         // client bill was restored/deleted immediately returns to the list of

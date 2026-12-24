@@ -6,6 +6,7 @@ function createTaskDialog({
   activeWorkerId,
   api,
   closeModalBeforeTransition,
+  showEditorModal,
   isNetworkError,
   applyMealDefaults,
   applyTodoChangeNoticeToForm,
@@ -142,20 +143,11 @@ async function openExistingProjectHours(id, generation) {
         if (!todo) throw error;
       }
       if (!$("todoDialog").open || generation !== taskDialogGeneration) return;
-      const day = state.todoDialogReturnDayDate;
-      const view = state.todoDialogReturnDayView;
-      state.todoDialogReturnDayDate = "";
-      state.todoDialogReturnDayView = null;
       if (!$("todoFormId").value) {
         state.todoCreationDraftCommitted = true;
         await clearTodoCreationDraft();
       }
-      state.todoHoursSourceId = "";
-      await releaseTodoEditLockForDialog();
-      await closeModalBeforeTransition($("todoDialog"));
-      await openTodoDialog(todo);
-      state.todoDialogReturnDayDate = day;
-      state.todoDialogReturnDayView = view;
+      if (generation === taskDialogGeneration) await openTodoDialog(todo, { replaceCurrent: true });
     }
 
 async function confirmProjectHoursBeforeSave(todo) {
@@ -226,17 +218,32 @@ function syncReportTodoDialogNavigation(todoId, navigationIds = null) {
       next.disabled = !active || state.reportTodoNavigationIndex >= state.reportTodoNavigationIds.length - 1;
     }
 
-async function openTodoDialog(todo = {}, { reportNavigationIds = null } = {}) {
+async function openTodoDialog(todo = {}, { reportNavigationIds = null, previous = null, replaceCurrent = false } = {}) {
       // This is the day clicked in the calendar, not the date of a restored task draft.
       const monthGroupDate = String(todo._monthGroupDate || "");
-      taskDialogGeneration++;
+      if (replaceCurrent) {
+        // A different record in the same editor: release the old record,
+        // but retain the native modal, its Back slot and daily return point.
+        if (!$("todoDialog").open) return false;
+        const current = taskDialogGeneration;
+        await releaseTodoEditLockForDialog();
+        if (!$("todoDialog").open || current !== taskDialogGeneration) return false;
+        hideTodoClientSuggestions();
+        discardTemporaryTodoAttachments();
+      }
+      const generation = ++taskDialogGeneration;
       projectHoursApproval = "";
       clearFormValidationError($("todoForm"));
       setTodoDialogSaving(false);
       const requestedCreationMode = todoCreationDraftMode(todo);
       const hasIncomingCreationData = Boolean(todo.title || todo.client || todo.notes || todo.material || todo._taskStatus || (todo._draftAssigneeIds || []).length || (todo.photos || []).length || (todo.driveFiles || []).length);
-      if (!todo.id && !todo._skipPersistedDraft && !hasIncomingCreationData && requestedCreationMode !== "project-hours") {
+      if (!replaceCurrent && !todo.id && !todo._skipPersistedDraft && !hasIncomingCreationData && requestedCreationMode !== "project-hours") {
+        const daySession = state.dayTimelineSessionId;
+        const context = state.workContext;
         const savedDraft = await loadTodoCreationDraft(requestedCreationMode);
+        if (generation !== taskDialogGeneration || context !== state.workContext) return false;
+        if (previous && (!previous.open || daySession !== state.dayTimelineSessionId)) return false;
+        if (monthGroupDate && (state.view !== "calendar" || document.querySelector("dialog[open]"))) return false;
         if (savedDraft) todo = { ...savedDraft, _restoredCreationDraft: true };
       }
       if (!todo.status && todo._standaloneHours) todo = { ...todo, status: "execution" };
@@ -394,7 +401,7 @@ async function openTodoDialog(todo = {}, { reportNavigationIds = null } = {}) {
       $("todoFormDriveLinkPanel").classList.add("hidden");
       // The content now scrolls independently of the dialog/header. Do not
       // carry the previous entry's scroll position into a newly opened form.
-      $("todoDialog").showModal();
+      showEditorModal($("todoDialog"), previous);
       // Focus the shell immediately, before the user can tap a field. A late
       // animation-frame focus would steal their input and close suggestions.
       $("todoDialog").focus({ preventScroll: true });
@@ -453,10 +460,7 @@ async function navigateReportTodo(offset) {
       const targetId = state.reportTodoNavigationIds[currentIndex + offset];
       const target = state.todos.find((todo) => todo.id === targetId);
       if (!target) return;
-      await releaseTodoEditLockForDialog();
-      if ($("todoDialog").open) $("todoDialog").close();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      await openTodoDialog(target, { reportNavigationIds: state.reportTodoNavigationIds });
+      await openTodoDialog(target, { reportNavigationIds: state.reportTodoNavigationIds, replaceCurrent: true });
     }
 
 function setTodoDialogOpening(opening) {
@@ -528,13 +532,7 @@ async function openHoursTodoFromCurrent() {
           status: source.status,
           done: Boolean(source.done)
         };
-        await releaseTodoEditLockForDialog();
-        const returnDay = state.todoDialogReturnDayDate;
-        const returnView = state.todoDialogReturnDayView;
-        state.todoDialogReturnDayDate = "";
-        state.todoDialogReturnDayView = null;
-        await closeModalBeforeTransition($("todoDialog"));
-        await openTodoDialog({
+        const opened = await openTodoDialog({
           _hoursSourceId: source.id,
           _skipPersistedDraft: true,
           client: source.client,
@@ -545,10 +543,8 @@ async function openHoursTodoFromCurrent() {
           syncUser: workerId,
           _hoursAssigneeIds: [workerId],
           sourceProjectTitle: source.title || ""
-        });
-        state.todoDialogReturnDayDate = returnDay;
-        state.todoDialogReturnDayView = returnView;
-        projectHoursApproval = choice.approval;
+        }, { replaceCurrent: true });
+        if (opened) projectHoursApproval = choice.approval;
       } finally {
         projectHoursOpening = false;
       }
@@ -709,10 +705,7 @@ async function duplicateTodoFromCurrent() {
         photos: (source.photos || []).map((photo) => ({ ...photo, id: "" })),
         driveFiles: (source.driveFiles || []).map((file) => ({ ...file, id: "" }))
       };
-      await releaseTodoEditLockForDialog();
-      $("todoDialog").close();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      await openTodoDialog(duplicate);
+      await openTodoDialog(duplicate, { replaceCurrent: true });
     }
 
 function openProjectCompletionDialog(sourceId) {
@@ -757,11 +750,8 @@ async function deleteTodoFromDialog() {
       state.todoDialogReturnDayDate = "";
       state.todoDialogReturnDayView = null;
       await deleteTodoFromServer(id);
-      $("todoDialog").close();
-      if (returnDayDate) {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        openDayTimeline(returnDayDate, { viewSnapshot: returnDayView });
-      }
+      if (returnDayDate) openDayTimeline(returnDayDate, { viewSnapshot: returnDayView, previous: $("todoDialog") });
+      else $("todoDialog").close();
     }
 
 function installTaskCreationBindings1() {
@@ -779,10 +769,21 @@ function installTaskCreationBindings1() {
       if (typeof form.requestSubmit === "function") form.requestSubmit(submit);
       else submit.click();
     });
+    // The group and absence buttons have their own click handlers. Guard
+    // those transitions too, before they can close an active upload.
+    $("todoCreationTabs").addEventListener("click", event => {
+      if (!event.target.closest(".todo-creation-tab")) return;
+      if (state.todoDialogPhotos.some(photo => photo.uploading || photo.uploadError)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        showNotice("Pred menjavo zavihka počakaj na prenos prilog ali odpravi napako pri nalaganju.");
+      }
+    }, true);
     $("todoCreationTabs").addEventListener("click", async (event) => {
       const tab = event.target.closest("[data-create-mode]");
       if (!tab) return;
       const draft = todoCreationDraftFromForm();
+      draft._skipPersistedDraft = true;
       draft._monthGroupDate = $("todoCreationTabs").dataset.monthGroupDate;
       const date = draft.date || $("todoCreationTabs").dataset.date || dateKey(new Date());
       const mode = tab.dataset.createMode;
@@ -792,11 +793,8 @@ function installTaskCreationBindings1() {
       if ((wantsHours && state.todoStandaloneHours) || (wantsMaterial && state.todoMaterialEntry) || (wantsNote && state.todoNoteEntry) || (!wantsHours && !wantsMaterial && !wantsNote && !state.todoStandaloneHours && !state.todoMaterialEntry && !state.todoNoteEntry)) return;
       const quickTransition = Boolean(state.quickCreateMode);
       if (quickTransition) state.quickCreateTransitioning = true;
-      $("todoDialog").close();
-      // A dialog remains in its closing phase until the next task. Opening a
-      // second modal immediately could leave the day view's top half blank on
-      // Android. Let the browser finish that transition first.
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      // These tabs only reconfigure the same form. Keep its backdrop,
+      // attachments, history entry and daily return position in place.
       try {
         await (wantsHours
           ? openStandaloneHoursDialog(date, { adminCreate: isAdminView(), draft })
@@ -835,7 +833,7 @@ function installTaskDialogBindings1() {
         state.todoCreationDraftCommitted = true;
         clearTodoCreationDraft().catch(() => {});
       }
-      $("todoDialog").close();
+      if (!returnToDay()) $("todoDialog").close();
     });
     $("discardTodoCreationDraft").addEventListener("click", async () => {
       if (!await showAppConfirm("Zavržem nedokončan osnutek in odprem prazen obrazec?", {
@@ -849,14 +847,18 @@ function installTaskDialogBindings1() {
         _noteEntry: state.todoNoteEntry,
         _mealEntry: state.todoMealEntry
       });
+      const current = taskDialogGeneration;
+      const draft = { _skipPersistedDraft: true, _monthGroupDate: $("todoCreationTabs").dataset.monthGroupDate };
       state.todoCreationDraftCommitted = true;
       await clearTodoCreationDraft();
-      $("todoDialog").close();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      if (mode === "hours") await openStandaloneHoursDialog();
-      else if (mode === "material") await openMaterialEntryDialog();
-      else if (mode === "note") await openNoteEntryDialog();
-      else await openTodoDialog({ _skipPersistedDraft: true, _adminCreate: isAdminView() });
+      if (!$("todoDialog").open || current !== taskDialogGeneration) return;
+      discardTemporaryTodoAttachments();
+      hideTodoClientSuggestions();
+      const date = draft._monthGroupDate || dateKey(new Date());
+      if (mode === "hours") await openStandaloneHoursDialog(date, { draft });
+      else if (mode === "material") await openMaterialEntryDialog(date, { draft });
+      else if (mode === "note") await openNoteEntryDialog({ draft });
+      else await openTodoDialog({ ...draft, date: draft._monthGroupDate, _adminCreate: isAdminView() });
     });
 }
 
@@ -865,31 +867,27 @@ function installProjectCompletionBindings1() {
     $("rescheduleProject").addEventListener("click", () => handleHoursProjectCompletion(false).catch((error) => showNotice(error.message)));
 }
 
+function returnToDay() {
+      const date = state.todoDialogReturnDayDate;
+      const viewSnapshot = state.todoDialogReturnDayView;
+      state.todoDialogReturnDayDate = "";
+      state.todoDialogReturnDayView = null;
+      // Hour-entry flows have their own completion path.
+      if (!date || state.todoHoursSourceId || $("dayTimelineDialog").open) return false;
+      openDayTimeline(date, { viewSnapshot, previous: $("todoDialog") });
+      return true;
+    }
+
 function installTaskCloseBindings1() {
     $("todoDialog").addEventListener("close", finishQuickCreateLink);
     $("todoDialog").addEventListener("close", () => {
       if (!state.todoDialogBackgroundSave) releaseTodoEditLockForDialog();
     });
     $("todoDialog").addEventListener("close", () => { if ($("completionRequestDialog").open) $("completionRequestDialog").close(); });
-    $("todoDialog").addEventListener("close", () => {
-      const returnDayDate = state.todoDialogReturnDayDate;
-      const returnDayView = state.todoDialogReturnDayView;
-      state.todoDialogReturnDayDate = "";
-      state.todoDialogReturnDayView = null;
-      // A normal edit/cancel from daily view returns to the same day. Hour-entry
-      // flows have their own completion path immediately below.
-      if (!returnDayDate || state.todoHoursSourceId || state.todoHoursFixingTime) return;
-      setTimeout(() => {
-        if (!$("todoDialog").open && !$("dayTimelineDialog").open) openDayTimeline(returnDayDate, { viewSnapshot: returnDayView });
-      }, 0);
-    });
+    $("todoDialog").addEventListener("close", returnToDay);
     $("todoDialog").addEventListener("close", () => {
       const sourceId = state.todoHoursSourceId;
       state.todoHoursSourceId = "";
-      if (state.todoHoursFixingTime) {
-        state.todoHoursFixingTime = false;
-        return;
-      }
       if (!sourceId) return;
       if (state.todoHoursSavedSourceId === sourceId) {
         state.todoHoursSavedSourceId = "";
@@ -907,7 +905,7 @@ function installTaskCloseBindings1() {
     $("todoDialog").addEventListener("close", hideTodoClientSuggestions);
     $("todoDialog").addEventListener("close", () => {
       const keepAsDraft = isNewTodoCreationDialog();
-      if (keepAsDraft) persistTodoCreationDraft().catch(() => {});
+      if (keepAsDraft) persistTodoCreationDraft({ closing: true }).catch(() => {});
       else discardTemporaryTodoAttachments();
       state.todoDialogPhotos = [];
       state.todoDialogDriveFiles = [];

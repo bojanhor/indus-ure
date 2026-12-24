@@ -8,9 +8,10 @@ const { spawn } = require("node:child_process");
 const { isDeepStrictEqual } = require("node:util");
 const { Pool } = require("pg");
 const { PostgresStore } = require("../outputs/postgres-store");
+const { prunePostgresAuth } = require("../outputs/auth-maintenance");
 const { createCalendarSyncStore, KEY: CALENDAR_STATE_KEY } = require("../outputs/calendar-sync-store");
 const { normalizeDb, createSession, sessionTokenHash, attachmentVisibleToUser } = require("../outputs/server");
-const { dumpConsistentDatabase, dumpDatabase, sanitize } = require("./backup-indus-ure");
+const { dumpConsistentDatabase, dumpDatabase, sanitize, mediaManifest, checkMediaIntegrity } = require("./backup-indus-ure");
 const { renderReadableCsv, readReadableSnapshot } = require("./backup-readable-csv");
 
 const expected = process.env.PG_QA_DATABASE || "";
@@ -66,9 +67,11 @@ async function main() {
   if (["--verify-restore", "--verify-recovery"].includes(mode)) {
     const original = JSON.parse(await fs.readFile(reportPath, "utf8"));
     assert.deepEqual(await digest(), mode === "--verify-recovery" ? original.recoveryDigest : original.restoreDigest);
-    const file = await store.getAttachment(original.attachmentId);
-    assert.ok(file);
-    assert.equal(crypto.createHash("sha256").update(await fs.readFile(file.filePath)).digest("hex"), original.attachmentId);
+    for (const id of [original.attachmentId, original.sourceId].filter(Boolean)) {
+      const file = await store.getAttachment(id);
+      assert.ok(file);
+      assert.equal(crypto.createHash("sha256").update(await fs.readFile(file.filePath)).digest("hex"), id);
+    }
     check(mode === "--verify-recovery" ? "restore.real_sanitized_recovery_format_and_media_hash" : "restore.database_rows_and_media_hash");
     if (mode === "--verify-recovery") {
       const restoredCsv = renderReadableCsv(await readReadableSnapshot(pool), original.csvMetadata);
@@ -163,6 +166,8 @@ async function main() {
   db.todos.push({ ...db.todos[1], id: sharedBojanId, syncUser: "bojan" });
   const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=", "base64");
   const attachmentId = crypto.createHash("sha256").update(bytes).digest("hex");
+  const sourceBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+  const sourceId = crypto.createHash("sha256").update(sourceBytes).digest("hex");
   db.attachments[attachmentId] = { id: attachmentId, data: `data:image/png;base64,${bytes.toString("base64")}`, name: "qa.png", mimeType: "image/png" };
   db.todos[0].photos = [{ attachmentId, name: "qa.png" }];
   normalizeDb(db);
@@ -179,6 +184,42 @@ async function main() {
   const headers = token => ({ Cookie: `indus-ure-session=${token}`, "X-CSRF-Token": db.sessions[sessionTokenHash(token)].csrfToken, "Content-Type": "application/json" });
   const boss = headers(bossToken), worker = headers(workerToken);
   await store.save(db);
+  {
+    // Fresh, synthetic QA database only. The first pass must not block behind
+    // a row owner, delete an active session or advance the business revision.
+    const revision = async () => (await pool.query("select data from indus_meta where key = 'storage_revision'")).rows[0].data;
+    const before = await revision();
+    const locked = sessionTokenHash(crypto.randomUUID());
+    await pool.query("insert into indus_sessions(token_hash,user_id,expires_at,data) values ($1,'ibro',now() - interval '1 day','{}')", [locked]);
+    await pool.query(`insert into indus_sessions(token_hash,user_id,expires_at,data)
+      select lpad(i::text,64,'0'), 'ibro', now(), '{}'::jsonb from generate_series(1,1001) i`);
+    const recent = crypto.randomUUID();
+    await pool.query(`insert into indus_access_attempts(id,email,created_at)
+      values ($1,'qa@example.test',now()), ($2,'qa@example.test',now() - interval '181 days')`, [recent, crypto.randomUUID()]);
+    const holder = await secondPool.connect(), reaper = await pool.connect();
+    try {
+      await holder.query("begin");
+      await holder.query("select token_hash from indus_sessions where token_hash=$1 for update", [locked]);
+      await reaper.query("begin");
+      await reaper.query("set local lock_timeout = '2s'");
+      assert.deepEqual(await prunePostgresAuth(reaper), { sessions: 1000, attempts: 1 });
+      assert.deepEqual(await prunePostgresAuth(reaper), { sessions: 1, attempts: 0 });
+      await reaper.query("commit");
+    } catch (error) {
+      await reaper.query("rollback");
+      throw error;
+    } finally {
+      await holder.query("rollback");
+      holder.release();
+      reaper.release();
+    }
+    assert.deepEqual(await prunePostgresAuth(pool), { sessions: 1, attempts: 0 });
+    assert.deepEqual(await prunePostgresAuth(pool), { sessions: 0, attempts: 0 });
+    assert.equal((await pool.query("delete from indus_access_attempts where id=$1", [recent])).rowCount, 1);
+    assert.deepEqual(Object.keys((await store.load()).sessions).sort(), [sessionTokenHash(bossToken), sessionTokenHash(workerToken)].sort());
+    assert.deepEqual(await revision(), before);
+    check("auth.expired_only_bounded_skip_locked_without_business_revision");
+  }
   db = await store.load();
   assert.equal(db.clients.find(item => item.clientId === clientId).hiddenFromNewTasks, true);
   check("relational.roundtrip_hidden_client");
@@ -212,6 +253,10 @@ async function main() {
   db = await store.load();
   assert.equal(db.absences[0].reason, "illness");
   const privateSeed = await store.initialBootstrapSeed(db.users.ibro);
+  const display = await store.load({ forDisplayOnly: true });
+  assert.ok([...display.todos, ...privateSeed.todos].every(todo => !("history" in todo) && !("revisionHistory" in todo)));
+  await assert.rejects(() => store.save(display), { code: "STALE_SNAPSHOT" });
+  check("bootstrap.no_history_and_no_write_from_display_snapshot");
   assert.deepEqual(privateSeed.todos.map(todo => todo.syncUser).sort(), ["bojan", "ibro"]);
   assert.ok(privateSeed.todos.every(todo => todo.assignmentGroupId === ids[1]));
   check("bootstrap.internal_seed_has_whole_visible_group_but_no_unrelated_tasks");
@@ -360,8 +405,15 @@ async function main() {
       const persisted = await other.load();
       assert.equal(persisted.taskGroups.find(group => group.id === groupId).title, "Edited by member");
       assert.equal(persisted.taskGroupMembers.find(member => member.groupId === groupId).id, shared.assignmentGroupId || shared.id);
-      assert.equal(persisted.taskGroupMembers.find(member => member.groupId === groupId).inheritDate, true);
-      assert.equal(persisted.todos.find(todo => todo.id === shared.id).date, shared.date);
+      assert.equal(persisted.todos.find(todo => todo.id === shared.id).date, "2026-11-26");
+      const beforeHistory = fullLoads();
+      const activity = await request("/api/todos/" + shared.id + "/history");
+      assert.equal(activity.status, 200);
+      const page = await activity.json();
+      assert.ok(page.revisionHistory.length > 0 && page.history.length <= 20);
+      assert.equal((await request("/api/todos/" + shared.id + "/history", { headers: worker })).status, 403);
+      assert.equal(fullLoads(), beforeHistory);
+      check("http.task_history_for_boss_only_without_whole_database");
       assert.equal(require("../outputs/task-groups").calendarTodos(persisted).find(todo => todo.id === shared.id).date, "2026-11-26");
       check("http.org_groups_persist_with_private_initial_projection_and_stale_move_guard");
       const createAndMove = { sourceId: ids[1], fromGroupId: groupId, newGroupTitle: "QA group from drop", newGroupOwnerId: "ibro", placement: "after" };
@@ -386,7 +438,8 @@ async function main() {
       assert.deepEqual(afterDrop.taskGroupMembers.filter(member => member.id === (shared.assignmentGroupId || shared.id))
         .map(member => member.groupId), [destination.id]);
       const afterTodo = afterDrop.todos.find(todo => todo.id === shared.id);
-      for (const key of ["date", "endDate", "start", "end", "syncUser"]) assert.equal(afterTodo[key], shared[key]);
+      assert.deepEqual([afterTodo.date, afterTodo.endDate], ["2026-11-26", "2026-11-26"]);
+      for (const key of ["start", "end", "syncUser"]) assert.equal(afterTodo[key], shared[key]);
       check("http.group_from_drop_is_atomic_and_keeps_existing_event_schedule");
       const membershipRequest = { title: "QA created directly in a group", status: "open", targetTaskGroupId: destination.id,
         assigneeIds: ["bojan", "ibro"], clientMutationId: crypto.randomUUID() };
@@ -524,6 +577,24 @@ async function main() {
     assert.equal(fullLoads(), loadCount);
     check("http.attachment_zero_full_snapshots_and_unauthorized_404");
 
+    const edited = await request("/api/todos", { method: "POST", body: JSON.stringify({
+      title: "PG edited image", status: "open", assigneeIds: ["bojan"],
+      photos: [{ id: crypto.randomUUID(), attachmentId, imageEdit: {
+        version: 1, source: { data: "data:image/png;base64," + sourceBytes.toString("base64") },
+        width: 1, height: 1, turn: 1, crop: { x: 0, y: 0, w: 1, h: 1 }, items: []
+      } }]
+    }) });
+    assert.equal(edited.status, 200, await edited.clone().text());
+    const task = (await edited.json()).todos.find(todo => todo.title === "PG edited image");
+    const details = (await (await request("/api/todos/" + task.id)).json()).todo;
+    assert.deepEqual(details.photos[0].imageEdit.source, { attachmentId: sourceId });
+    assert.equal(details.photos[0].attachmentId, attachmentId);
+    const imageLoads = fullLoads();
+    assert.deepEqual(Buffer.from(await (await request("/api/attachments/" + sourceId)).arrayBuffer()), sourceBytes);
+    assert.equal((await request("/api/attachments/" + sourceId, { headers: worker })).status, 404);
+    assert.equal(fullLoads(), imageLoads);
+    check("http.editable_original_private_and_focused_postgres");
+
     const managedWorker = (await (await request("/api/workers")).json()).workers.find(item => item.id === "ibro");
     const grant = await request("/api/workers/ibro", { method: "PUT", body: JSON.stringify({ ...managedWorker, timeEntryForIds: ["ibro", "bojan"] }) });
     assert.equal(grant.status, 200, await grant.text());
@@ -654,6 +725,7 @@ async function main() {
     await assert.rejects(fs.stat(path.join(media, "objects", `${orphan}.jpg`)), /ENOENT/);
     assert.equal(await fs.readFile(path.join(media, "objects", `${history}.jpg`), "utf8"), "gc-qa");
     assert.ok(await store.getAttachment(attachmentId));
+    assert.ok(await store.getAttachment(sourceId));
     await pool.query("delete from indus_meta where key='qa_gc_history'");
     await fs.unlink(path.join(media, "objects", `${history}.jpg`));
     check("media.gc_removes_only_old_orphan_and_preserves_history_and_live_attachment");
@@ -665,7 +737,9 @@ async function main() {
   const workDir = path.dirname(reportPath);
   const csvMetadata = { backupId: "pg-qa-backup", createdAt: new Date().toISOString() };
   const expectedCsv = renderReadableCsv(await readReadableSnapshot(pool), csvMetadata);
-  await dumpConsistentDatabase(pool, workDir, path.join(workDir, "recovery.dump"), path.join(workDir, "recovery.sql"), {
+  const concurrentFile = Buffer.from("%PDF-1.4\n% QA concurrent attachment\n%%EOF");
+  const concurrentId = crypto.createHash("sha256").update(concurrentFile).digest("hex");
+  const { mediaIndex } = await dumpConsistentDatabase(pool, workDir, path.join(workDir, "recovery.dump"), path.join(workDir, "recovery.sql"), {
     metadata: csvMetadata,
     dump: async (...args) => {
       await dumpDatabase(...args);
@@ -675,13 +749,22 @@ async function main() {
       during.users.ibro.name = "Written during backup";
       during.settings.afterBackupSnapshot = true;
       during.todos[0].notes = "Written during backup; must not leak into CSV";
+      during.attachments[concurrentId] = { id: concurrentId, data: "data:application/pdf;base64," + concurrentFile.toString("base64"), name: "concurrent.pdf" };
       await other.save(during);
     }
   });
   for (const file of expectedCsv) assert.equal(await fs.readFile(path.join(workDir, file.name), "utf8"), file.content);
   check("backup.readable_csv_shares_snapshot_despite_concurrent_user_and_event_edit");
+  assert.ok(await store.getAttachment(concurrentId));
+  assert.equal(mediaIndex.some(row => row.id === concurrentId), false);
+  const originals = mediaIndex.filter(row => row.id === attachmentId || row.id === sourceId);
+  const integrity = checkMediaIntegrity(originals, await mediaManifest(media));
+  assert.equal(integrity.status, "ok");
+  assert.equal(integrity.checkedOriginalHashes, 2);
+  assert.equal(integrity.checkedOriginalSizes, 2);
+  check("backup.media_index_shares_snapshot_despite_concurrent_upload");
   check("backup.exported_snapshot_spans_real_concurrent_commit");
-  await fs.writeFile(reportPath, JSON.stringify({ checks, passed: true, attachmentId, recoveryDigest, csvMetadata, restoreDigest: await digest() }, null, 2));
+  await fs.writeFile(reportPath, JSON.stringify({ checks, passed: true, attachmentId, sourceId, recoveryDigest, csvMetadata, restoreDigest: await digest() }, null, 2));
 }
 main().then(() => { console.log(JSON.stringify({ passed: true, checks: checks.length })); }).catch(error => {
   console.error(error.stack || error.message); process.exitCode = 1;

@@ -1,7 +1,8 @@
 "use strict";
 
-const { IMAGE_SIGNATURES } = require("./attachment-model");
+const { IMAGE_SIGNATURES, savedAttachmentVisible } = require("./attachment-model");
 const { referencedMediaIds } = require("./media-lifecycle");
+const DRAFT_ATTACHMENT_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 
 // attachment-transfer: explicit dependencies; factory creation has no I/O or UI effects.
 function createAttachmentTransfer({
@@ -188,11 +189,24 @@ function imageMimeType(value, filename = "") {
   return Object.values(knownByExtension).includes(requested) ? requested : "";
 }
 
+function uploadError(message, status = 400) {
+  return Object.assign(new Error(message), { status });
+}
+
 function imageProcessorError(error) {
-  if (error?.code === "ENOENT") return new Error("Strežniška obdelava slik ni pripravljena. Obvesti skrbnika sistema.");
-  const detail = String(error?.stderr || error?.message || "").replace(/\s+/g, " ").trim();
-  if (/timeout|timed out/i.test(detail)) return new Error("Obdelava slike je trajala predolgo. Izberi manjšo sliko.");
-  return new Error(`Slike ni bilo mogoče obdelati${detail ? `: ${detail.slice(0, 180)}` : "."}`);
+  // Never send decoder stderr (file paths and untrusted image data) to the
+  // browser. A bad image will not become readable by retrying the last chunk.
+  if (error?.code === "ENOENT" || error?.code === "EACCES") {
+    return uploadError("Strežniška obdelava slik ni pripravljena. Obvesti skrbnika sistema.", 500);
+  }
+  const detail = String(error?.stderr || error?.message || "");
+  if (error?.killed || /timeout|timed out/i.test(detail)) {
+    return uploadError("Obdelava slike je trajala predolgo. Izberi manjšo sliko.");
+  }
+  if (Number.isInteger(error?.code) && !/no space left|permission denied|out of memory|input\/output error/i.test(detail)) {
+    return uploadError("Slike ni bilo mogoče prebrati. Preveri datoteko ali izberi drugo sliko.");
+  }
+  return uploadError("Napaka pri strežniški obdelavi slike.", 503);
 }
 
 async function createTodoJpegDerivative(inputPath, outputPath, maxSide, quality) {
@@ -206,7 +220,7 @@ async function createTodoJpegDerivative(inputPath, outputPath, maxSide, quality)
     throw imageProcessorError(error);
   }
   const result = await moduleValues.fsp.readFile(outputPath);
-  if (!IMAGE_SIGNATURES.jpeg(result)) throw new Error("Strežnik ni ustvaril veljavne JPEG slike.");
+  if (!IMAGE_SIGNATURES.jpeg(result)) throw uploadError("Strežnik ni ustvaril veljavne JPEG slike.", 500);
   return result;
 }
 
@@ -227,10 +241,10 @@ async function moveAttachmentFile(tempPath, targetPath) {
 
 async function receiveLocalTodoImage(input = {}) {
   const mimeType = imageMimeType(input.mimeType, input.name);
-  if (!mimeType) throw new Error("Izberi veljavno slikovno datoteko.");
+  if (!mimeType) throw uploadError("Izberi veljavno slikovno datoteko.");
   const declaredBytes = Number(input.contentLength);
-  if (Number.isSafeInteger(declaredBytes) && declaredBytes <= 0) throw new Error("Prazne slike ni mogoče dodati.");
-  if (Number.isSafeInteger(declaredBytes) && declaredBytes > moduleValues.MAX_TODO_IMAGE_BYTES) throw new Error(`Slika je prevelika. Največja dovoljena velikost je ${Math.round(moduleValues.MAX_TODO_IMAGE_BYTES / 1024 / 1024)} MB.`);
+  if (Number.isSafeInteger(declaredBytes) && declaredBytes <= 0) throw uploadError("Prazne slike ni mogoče dodati.");
+  if (Number.isSafeInteger(declaredBytes) && declaredBytes > moduleValues.MAX_TODO_IMAGE_BYTES) throw uploadError(`Slika je prevelika. Največja dovoljena velikost je ${Math.round(moduleValues.MAX_TODO_IMAGE_BYTES / 1024 / 1024)} MB.`, 413);
 
   const uploadDirectory = moduleValues.path.join(moduleValues.MEDIA_DIR, ".uploads");
   await moduleValues.fsp.mkdir(uploadDirectory, { recursive: true, mode: 0o700 });
@@ -243,7 +257,7 @@ async function receiveLocalTodoImage(input = {}) {
     transform(chunk, encoding, callback) {
       byteSize += chunk.length;
       if (byteSize > moduleValues.MAX_TODO_IMAGE_BYTES) {
-        callback(new Error(`Slika je prevelika. Največja dovoljena velikost je ${Math.round(moduleValues.MAX_TODO_IMAGE_BYTES / 1024 / 1024)} MB.`));
+        callback(uploadError(`Slika je prevelika. Največja dovoljena velikost je ${Math.round(moduleValues.MAX_TODO_IMAGE_BYTES / 1024 / 1024)} MB.`, 413));
         return;
       }
       callback(null, chunk);
@@ -256,7 +270,7 @@ async function receiveLocalTodoImage(input = {}) {
   let thumbnailCreated = false;
   try {
     await moduleValues.pipeline(input.stream, counter, moduleValues.fs.createWriteStream(sourcePath, { mode: 0o600 }));
-    if (!byteSize) throw new Error("Prazne slike ni mogoče dodati.");
+    if (!byteSize) throw uploadError("Prazne slike ni mogoče dodati.");
     const display = await createTodoJpegDerivative(sourcePath, displayTempPath, moduleValues.TODO_IMAGE_DISPLAY_MAX_SIDE, 85);
     await createTodoJpegDerivative(sourcePath, thumbnailTempPath, moduleValues.TODO_IMAGE_THUMBNAIL_MAX_SIDE, 72);
     const attachmentId = moduleValues.crypto.createHash("sha256").update(display).digest("hex");
@@ -290,9 +304,9 @@ async function receiveLocalTodoVideo(input = {}) {
   const maximumBytes = pdf ? moduleValues.MAX_PDF_BYTES : moduleValues.MAX_VIDEO_BYTES;
   const label = pdf ? "PDF" : "Video";
   const mimeType = pdf ? "application/pdf" : videoMimeType(input.mimeType, input.name);
-  if (!mimeType) throw new Error("Izberi veljavno video datoteko.");
+  if (!mimeType) throw uploadError("Izberi veljavno video datoteko.");
   const declaredBytes = Number(input.contentLength);
-  if (Number.isSafeInteger(declaredBytes) && declaredBytes <= 0) throw new Error("Prazne datoteke ni mogoče dodati.");
+  if (Number.isSafeInteger(declaredBytes) && declaredBytes <= 0) throw uploadError("Prazne datoteke ni mogoče dodati.");
   if (Number.isSafeInteger(declaredBytes) && declaredBytes > maximumBytes) throw Object.assign(new Error(`${label} je prevelik. Največja dovoljena velikost je ${Math.round(maximumBytes / 1048576)} MB.`), { status: 413 });
 
   const uploadDirectory = moduleValues.path.join(moduleValues.MEDIA_DIR, ".uploads");
@@ -321,7 +335,7 @@ async function receiveLocalTodoVideo(input = {}) {
   input.stream.once("aborted", () => counter.destroy(new Error("Prenos datoteke je bil prekinjen.")));
   try {
     await moduleValues.pipeline(input.stream, counter, moduleValues.fs.createWriteStream(temporaryPath, { mode: 0o600 }));
-    if (!byteSize) throw new Error("Prazne datoteke ni mogoče dodati.");
+    if (!byteSize) throw uploadError("Prazne datoteke ni mogoče dodati.");
     if (pdf && signature.toString("ascii") !== "%PDF-") throw Object.assign(new Error("Datoteka ni veljaven PDF."), { status: 400 });
     const attachmentId = digest.digest("hex");
     const storageKey = moduleValues.path.posix.join("objects", `${attachmentId}${pdf ? ".pdf" : videoStorageExtension(mimeType, input.name)}`);
@@ -353,32 +367,67 @@ async function sendAttachmentFile(res, attachment) {
   moduleValues.fs.createReadStream(attachment.filePath).on("error", () => res.destroy()).pipe(res);
 }
 
+function stageAttachment(req, db, user, received) {
+  const { attachmentId } = received;
+  const existing = db.attachments[attachmentId] || {};
+  // Content is shared; a second upload must not change the first upload's
+  // origin, file type, or thumbnail. Each photo still has its own author.
+  db.attachments[attachmentId] = {
+    ...existing,
+    id: attachmentId,
+    mimeType: existing.mimeType || received.mimeType,
+    byteSize: received.byteSize,
+    storageKey: existing.storageKey || received.storageKey,
+    thumbnailKey: existing.thumbnailKey || received.thumbnailKey || "",
+    ...(received.thumbnailKey ? { thumbnailMimeType: "image/jpeg" } : {}),
+    createdBy: existing.createdBy || user.id,
+    createdByName: existing.createdBy ? existing.createdByName || "" : user.name,
+    createdAt: existing.createdAt || new Date().toISOString()
+  };
+  const pending = pendingAttachmentMap(db);
+  const uploadId = moduleValues.crypto.randomUUID();
+  const ttl = req.headers["x-indus-attachment-purpose"] === "draft"
+    ? DRAFT_ATTACHMENT_TTL_MS : moduleValues.PENDING_ATTACHMENT_TTL_MS;
+  const expiresAt = Date.now() + ttl;
+  (pending[attachmentId] ||= []).push({ uploadId, userId: user.id, expiresAt });
+  return { uploadId, uploadExpiresAt: expiresAt };
+}
+
 function attachmentVisibleToUser(db, user, attachmentId) {
   // A freshly uploaded attachment is deliberately not attached to a task until
   // the form is saved. It must nevertheless be visible to its uploader so the
   // form can render a video/photo preview and the user can verify it before
   // saving. The pending map also drops expired records here.
-  const pendingVisible = pendingAttachmentMap(db)[attachmentId]?.userId === user.id;
-  const todoVisible = (db.todos || []).some((todo) => canManageTodo(user, todo)
-    && (todo.photos || []).some((photo) => photo.attachmentId === attachmentId));
-  const advanceVisible = (db.debts || []).some((debt) => (user.role === "boss" || debt.person === user.id)
-    && (debt.photos || []).some((photo) => photo.attachmentId === attachmentId));
-  return pendingVisible || todoVisible || advanceVisible;
+  const pendingVisible = pendingAttachmentMap(db)[attachmentId]?.some(entry => entry.userId === user.id);
+  return pendingVisible || savedAttachmentVisible(db, user, attachmentId, canManageTodo);
 }
 
 async function handleAttachmentDownload(req, res, url) {
     const pendingAttachmentMatch = url.pathname.match(/^\/api\/attachments\/([a-f0-9]{64})\/pending$/);
-    if (pendingAttachmentMatch && req.method === "DELETE") {
+    if (pendingAttachmentMatch && ["DELETE", "POST"].includes(req.method)) {
       const user = await requireUser(req, res);
       if (!user) return true;
       const attachmentId = pendingAttachmentMatch[1];
       const db = await readRequestDb(req);
       const pending = pendingAttachmentMap(db);
-      if (pending[attachmentId]?.userId !== user.id) {
+      const uploadId = url.searchParams.get("uploadId");
+      const leases = pending[attachmentId] || [];
+      const own = leases.filter(entry => entry.userId === user.id);
+      // Older clients cancelled by hash. That is safe only when unambiguous.
+      const lease = uploadId === null && req.method === "DELETE" && own.length === 1
+        ? own[0] : uploadId && own.find(entry => entry.uploadId === uploadId);
+      if (!lease) {
         sendJson(res, 404, { error: "Začasna priloga ne obstaja." });
         return true;
       }
-      delete pending[attachmentId];
+      if (req.method === "POST") {
+        lease.expiresAt = Math.max(lease.expiresAt, Date.now() + DRAFT_ATTACHMENT_TTL_MS);
+        await writeDbAsync(db);
+        sendJson(res, 200, { expiresAt: lease.expiresAt });
+        return true;
+      }
+      pending[attachmentId] = leases.filter(entry => entry !== lease);
+      if (!pending[attachmentId].length) delete pending[attachmentId];
       // Cancel staging, not a shared attachment already used by an event.
       pruneUnusedTodoAttachments(db);
       await writeDbAsync(db);
@@ -442,30 +491,21 @@ async function handleAttachmentUploadWithLease(req, res, url, user) {
       let name = String(req.headers["x-indus-file-name"] || "fotografija");
       try { name = decodeURIComponent(name); } catch { /* keep encoded value */ }
       const received = await receiveLocalTodoImage({
-        stream: req,
+        stream: req.indusUploadStream || req,
         name,
         mimeType: req.headers["content-type"],
-        contentLength: req.headers["content-length"]
+        contentLength: req.indusUploadSize ?? req.headers["content-length"]
       });
       try {
         const photo = await runSerializedWork(async () => {
+          // Authentication may have read the database before streaming.
+          // Always stage against the snapshot current inside the write queue.
+          delete req.indusDb;
           const db = await readRequestDb(req);
-          const pending = pendingAttachmentMap(db);
-          db.attachments[received.attachmentId] = {
-            ...(db.attachments[received.attachmentId] || {}),
-            id: received.attachmentId,
-            mimeType: received.mimeType,
-            byteSize: received.byteSize,
-            storageKey: received.storageKey,
-            thumbnailKey: received.thumbnailKey,
-            thumbnailMimeType: "image/jpeg",
-            createdBy: user.id,
-            createdByName: user.name,
-            createdAt: new Date().toISOString()
-          };
-          pending[received.attachmentId] = { userId: user.id, expiresAt: Date.now() + moduleValues.PENDING_ATTACHMENT_TTL_MS };
+          const grant = stageAttachment(req, db, user, received);
           await writeDbAsync(db);
           return {
+            ...grant,
             id: moduleValues.crypto.randomUUID(),
             attachmentId: received.attachmentId,
             name: name.slice(0, 120) || "Fotografija",
@@ -473,11 +513,12 @@ async function handleAttachmentUploadWithLease(req, res, url, user) {
             createdBy: user.id,
             createdByName: user.name,
             createdAt: new Date().toISOString(),
-            mimeType: received.mimeType,
+            mimeType: db.attachments[received.attachmentId].mimeType,
             url: attachmentApiUrl(received.attachmentId),
             thumbnailUrl: attachmentApiUrl(received.attachmentId, true)
           };
         });
+        if (req.indusUploadStream) return { photo };
         sendJson(res, 201, { photo });
       } catch (error) {
         // Retain published files for the reference-aware collector.
@@ -492,29 +533,19 @@ async function handleAttachmentUploadWithLease(req, res, url, user) {
       try { name = decodeURIComponent(name); } catch { /* keep encoded value */ }
       const received = await receiveLocalTodoVideo({
         pdf,
-        stream: req,
+        stream: req.indusUploadStream || req,
         name,
         mimeType: req.headers["content-type"],
-        contentLength: req.headers["content-length"]
+        contentLength: req.indusUploadSize ?? req.headers["content-length"]
       });
       try {
         const photo = await runSerializedWork(async () => {
+          delete req.indusDb;
           const db = await readRequestDb(req);
-          const pending = pendingAttachmentMap(db);
-          db.attachments[received.attachmentId] = {
-            ...(db.attachments[received.attachmentId] || {}),
-            id: received.attachmentId,
-            mimeType: received.mimeType,
-            byteSize: received.byteSize,
-            storageKey: received.storageKey,
-            thumbnailKey: "",
-            createdBy: user.id,
-            createdByName: user.name,
-            createdAt: new Date().toISOString()
-          };
-          pending[received.attachmentId] = { userId: user.id, expiresAt: Date.now() + moduleValues.PENDING_ATTACHMENT_TTL_MS };
+          const grant = stageAttachment(req, db, user, received);
           await writeDbAsync(db);
           return {
+            ...grant,
             id: moduleValues.crypto.randomUUID(),
             attachmentId: received.attachmentId,
             name: pdf ? cleanDriveUploadName(name) : "Video",
@@ -522,11 +553,12 @@ async function handleAttachmentUploadWithLease(req, res, url, user) {
             createdBy: user.id,
             createdByName: user.name,
             createdAt: new Date().toISOString(),
-            mimeType: received.mimeType,
+            mimeType: db.attachments[received.attachmentId].mimeType,
             url: attachmentApiUrl(received.attachmentId),
             thumbnailUrl: ""
           };
         });
+        if (req.indusUploadStream) return { photo };
         sendJson(res, 201, { photo });
       } catch (error) {
         // A concurrent upload may already reference the same content hash.

@@ -96,9 +96,9 @@ function createTaskDragActions() {
       syncEditor(opened);
       const initial = state.todoFormPlanningDates;
       const from = $("todoFormDate"), to = $("todoFormEndDate");
-      if (opened?.id === todo.id && initial?.date === from.value && initial?.endDate === to.value
-        && ($("todoFormStart").value || "") === (opened.start || "") && ($("todoFormEnd").value || "") === (opened.end || "")) {
-        const projected = taskGroupUi.calendarProjection(opened);
+      const destination = state.taskGroups.find(group => group.id === groupId);
+      if (opened?.id === todo.id && (destination?.date || (initial?.date === from.value && initial?.endDate === to.value))) {
+        const projected = taskGroupUi.calendarProjection({ ...opened, start: $("todoFormStart").value, end: $("todoFormEnd").value });
         from.value = projected.date || "";
         to.value = todoEndDate(projected) || "";
         to.dataset.auto = String(from.value === to.value);

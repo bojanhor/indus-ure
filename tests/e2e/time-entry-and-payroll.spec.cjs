@@ -127,8 +127,7 @@ test.describe.serial("isolated worker time entry and boss payroll", () => {
         .toEqual({ width: 2, height: 3 });
 
       await page.locator("#photoEditorRotateRight").click();
-      await expect(page.locator("#photoEditorDialog .modal-global-notice"))
-        .toContainText("Slika je zasukana desno. Za shranitev klikni ✓.");
+      await expect(page.locator("#photoEditorHint")).toContainText("Slika je zasukana desno.");
       await expect.poll(() => page.locator("#photoEditorCanvas").evaluate((canvas) => {
         const pixel = canvas.getContext("2d").getImageData(2, 0, 1, 1).data;
         return { width: canvas.width, height: canvas.height, redAtTopRight: pixel[0] > 240 && pixel[1] < 20 && pixel[2] < 20 };
@@ -343,6 +342,7 @@ test.describe.serial("isolated worker time entry and boss payroll", () => {
       await expect(page.locator("#todoFormPhotoList img").first()).toBeVisible();
       await expect(page.locator("#todoFormPhotoList .todo-form-photo-row")).toHaveCount(10);
       await expect(page.locator("#todoFormPhotoList")).toContainText("testna-fotografija-10.png");
+      await expect(page.locator("#todoFormPhotoList .todo-form-video-uploading")).toHaveCount(0);
       expect(serverImageUploads).toBe(10);
     } finally {
       await context.close();

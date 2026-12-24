@@ -199,5 +199,7 @@ test('daily timed event: held drag opens the group chooser without generating a 
   await expect(page.locator('#dayTimelineDialog')).toBeVisible();
   await expect.poll(() => groupMembers(page, id)).toEqual([source.assignmentGroupId]);
   expect(await page.evaluate(() => state.dayTimelineDrafts.size)).toBe(0);
+  await expect(card).toHaveCount(0);
+  await page.locator('#nextDayTimeline').click();
   await expect(card).toContainText('10:00-11:30');
 });

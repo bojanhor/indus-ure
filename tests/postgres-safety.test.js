@@ -69,3 +69,20 @@ test("HTTP reads cannot persist normalization; attachment GET uses targeted acce
   assert.match(source, /if \(error.code === "STALE_SNAPSHOT"\)[\s\S]{0,100}sendJson\(res, 409/);
   assert.match(source, /await migratePostgresNormalization\(\);/);
 });
+
+test("focused image access projects both rendered and editable references in tasks and debts", async () => {
+  const id = "d".repeat(64), source = { imageEdit: { source: { attachmentId: id } } };
+  const calls = [];
+  const store = new PostgresStore({ async query(sql, params) {
+    if (sql.includes("indus_meta")) return { rows: [] };
+    calls.push(sql);
+    assert.match(sql, /'photos' @> \$1::jsonb or (?:t\.)?data -> 'photos' @> \$2::jsonb/);
+    assert.deepEqual(params.map(value => JSON.parse(value)), [[{ attachmentId: id }], [source]]);
+    if (sql.includes("indus_tasks")) return { rows: [{ task: { photos: [source] }, assignment: { id: "qa", syncUser: "ibro" } }] };
+    return { rows: [{ data: { person: "bojan", photos: [source] } }] };
+  } }, path.resolve("test-results/media"));
+  const seed = await store.attachmentAccessSeed(id);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(seed.todos[0].photos, [source]);
+  assert.deepEqual(seed.debts[0].photos, [source]);
+});

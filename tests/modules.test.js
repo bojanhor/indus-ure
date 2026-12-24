@@ -222,9 +222,40 @@ test("attachment module preserves staged ownership and the 40-file limit", () =>
   const model = attachments(), id = "a".repeat(64);
   const db = { attachments: { [id]: { storageKey: "photo" } }, settings: { pendingAttachments: { [id]: { userId: "ibro", expiresAt: Date.now() + 60000 } } } };
   const todo = { photos: Array.from({ length: 45 }, () => ({ attachmentId: id })) };
-  assert.equal(model.storeTodoAttachments(db, todo, { id: "bojan" }).photos.length, 0);
+  assert.throws(() => model.storeTodoAttachments(db, todo, { id: "bojan" }), { code: "ATTACHMENT_UNAVAILABLE" });
   assert.equal(model.storeTodoAttachments(db, todo, { id: "ibro" }).photos.length, 40);
   assert.equal(db.settings.pendingAttachments[id], undefined);
+});
+
+test("saving edited pixels finishes only the matching original upload", () => {
+  const model = attachments(), id = "c".repeat(64);
+  const original = { userId: "bojan", uploadId: "edited", expiresAt: Date.now() + 60000 };
+  const another = { ...original, uploadId: "other-tab" };
+  const db = { attachments: { [id]: { storageKey: "source" } }, settings: { pendingAttachments: { [id]: [original, another] } } };
+  const data = "data:image/jpeg;base64," + Buffer.from([255,216,255,1,2,3,255,217]).toString("base64");
+  const saved = model.storeTodoAttachments(db, { photos: [{ attachmentId: id, uploadId: "edited", data }] }, { id: "bojan" });
+  assert.equal(saved.photos[0].attachmentId, model.todoAttachmentContentId(data));
+  assert.deepEqual(db.settings.pendingAttachments[id], [another]);
+});
+
+test("expired grants fail explicitly; normalizing saved references never spends another user's grant", () => {
+  const model = attachments(), id = "b".repeat(64);
+  const valid = { userId: "bojan", uploadId: "active", expiresAt: Date.now() + 60000 };
+  const expired = { userId: "ibro", uploadId: "expired", expiresAt: Date.now() - 60000 };
+  const db = { attachments: { [id]: { storageKey: "photo" } }, settings: { pendingAttachments: { [id]: [valid, expired] } } };
+  const todo = { photos: [{ id: "p", attachmentId: id, uploadId: "expired" }] };
+  assert.throws(() => model.storeTodoAttachments(db, todo, { id: "ibro" }),
+    { status: 400, code: "ATTACHMENT_UNAVAILABLE", photoId: "p" });
+  const saved = model.storeTodoAttachments(db, todo, { id: "bojan" }, { normalizing: true });
+  assert.equal(saved.photos[0].attachmentId, id);
+  assert.equal(saved.photos[0].uploadId, undefined);
+  assert.deepEqual(db.settings.pendingAttachments[id], [valid]);
+  // A grant alone cannot rescue missing metadata. The caller must see a
+  // failure rather than a successful save followed by an empty thumbnail.
+  delete db.attachments[id].storageKey;
+  assert.throws(() => model.storeTodoAttachments(db, { photos: [{ attachmentId: id, uploadId: "active" }] }, { id: "bojan" }),
+    { code: "ATTACHMENT_UNAVAILABLE" });
+  assert.deepEqual(db.settings.pendingAttachments[id], [valid]);
 });
 
 function editorFixture() {

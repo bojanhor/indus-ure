@@ -119,7 +119,9 @@ async function main() {
     assert.match(String(photo?.url || ""), /^\/api\/attachments\/[a-f0-9]{64}$/);
 
     const pendingDb = JSON.parse(await fs.readFile(path.join(app.dataDir, "db.json"), "utf8"));
-    assert.equal(pendingDb.settings?.pendingAttachments?.[photo.attachmentId]?.userId, "ibro");
+    assert.deepEqual(pendingDb.settings?.pendingAttachments?.[photo.attachmentId], [
+      { uploadId: photo.uploadId, userId: "ibro", expiresAt: photo.uploadExpiresAt }
+    ]);
 
     const ownerPreview = await request(app.port, photo.url, { headers: { Cookie: ibro.cookie } });
     assert.equal(ownerPreview.status, 200, ownerPreview.body.toString("utf8"));

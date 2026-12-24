@@ -304,7 +304,7 @@ class PostgresStore {
     );
   }
 
-  async load() {
+  async load({ forDisplayOnly = false } = {}) {
     const client = await this.pool.connect();
     let results;
     try {
@@ -317,7 +317,7 @@ class PostgresStore {
         "select id, data from indus_users",
         "select token_hash, data from indus_sessions where expires_at > now()",
         "select client_id, data from indus_clients order by lower(alias), lower(name)",
-        "select id, data from indus_tasks",
+        forDisplayOnly ? "select id, data - 'history' - 'revisionHistory' as data from indus_tasks" : "select id, data from indus_tasks",
         "select id, task_id, data from indus_task_assignments",
         "select id, data from indus_entries",
         "select id, mime_type, byte_size, storage_key, thumbnail_key, data from indus_attachments",
@@ -366,7 +366,8 @@ class PostgresStore {
       clientBills: clientBills.rows.map((row) => row.data),
       billingLocks: locks.rows.map((row) => row.data)
     };
-    this.snapshots.set(db, { revision: Number(revision.rows[0].data.revision), db: clone(db) });
+    // Display snapshots have no baseline and save() must reject them.
+    if (!forDisplayOnly) this.snapshots.set(db, { revision: Number(revision.rows[0].data.revision), db: clone(db) });
     return db;
   }
 
@@ -383,12 +384,13 @@ class PostgresStore {
   async attachmentAccessSeed(attachmentId) {
     // Fetch references to this attachment only; reuse the JS access rules.
     const photos = json([{ attachmentId }]);
+    const sources = json([{ imageEdit: { source: { attachmentId } } }]);
     const [pending, todos, debts] = await Promise.all([
       this.pool.query("select data -> 'settings' -> 'pendingAttachments' -> $1 as pending from indus_meta where key = 'application'", [attachmentId]),
       this.pool.query(`select t.data as task, a.data as assignment from indus_tasks t
         join indus_task_assignments a on a.task_id = t.id
-        where t.data -> 'photos' @> $1::jsonb`, [photos]),
-      this.pool.query("select data from indus_debts where data -> 'photos' @> $1::jsonb", [photos])
+        where t.data -> 'photos' @> $1::jsonb or t.data -> 'photos' @> $2::jsonb`, [photos, sources]),
+      this.pool.query("select data from indus_debts where data -> 'photos' @> $1::jsonb or data -> 'photos' @> $2::jsonb", [photos, sources])
     ]);
     return {
       settings: { pendingAttachments: pending.rows[0]?.pending ? { [attachmentId]: pending.rows[0].pending } : {} },
@@ -527,7 +529,7 @@ class PostgresStore {
                 a.task_id,
                 a.worker_id,
                 a.data as assignment_data,
-                t.data as task_data
+                t.data - 'history' - 'revisionHistory' as task_data
            from indus_task_assignments a
            join indus_tasks t on t.id = a.task_id
           where t.archived_at is null
