@@ -44,14 +44,14 @@ run_check() {
 # Unit/static tests are mandatory on the exact server candidate as well.
 (cd "$candidate" && npm test)
 run_check "$qa" --fresh "$work/fresh.json"
-sudo -u postgres pg_dump -Fc --no-owner --no-privileges "$qa" > "$work/qa.dump"
+(umask 077; sudo -u postgres pg_dump -Fc --no-owner --no-privileges "$qa" > "$work/qa.dump")
 sudo -u postgres pg_restore --exit-on-error --no-owner --no-privileges --role="$qa" -d "$restore" < "$work/qa.dump"
 run_check "$restore" --verify-restore "$work/fresh.json"
 sudo -u postgres pg_restore --exit-on-error --no-owner --no-privileges --role="$qa" -d "$recovery" < "$work/recovery.dump"
 sudo -u postgres psql -v ON_ERROR_STOP=1 -d "$recovery" < "$work/recovery.sql" >/dev/null
 run_check "$recovery" --verify-recovery "$work/fresh.json"
 # A consistent production dump is restored only into the private upgrade DB.
-sudo -u postgres pg_dump -Fc --no-owner --no-privileges indus_ure > "$work/production.dump"
+(umask 077; sudo -u postgres pg_dump -Fc --no-owner --no-privileges indus_ure > "$work/production.dump")
 sudo -u postgres pg_restore --exit-on-error --no-owner --no-privileges --role="$qa" -d "$upgrade" < "$work/production.dump"
 run_check "$upgrade" --upgrade "$work/upgrade.json"
 proof_dir=/var/lib/indus-ure/qa

@@ -4460,9 +4460,15 @@ function buildCalendarIcs(db, { userId = "", combined = false } = {}) {
     "CALSCALE:GREGORIAN", "METHOD:PUBLISH", `X-WR-CALNAME:${icsEscape(calendarName)}`, "X-WR-TIMEZONE:Europe/Ljubljana"];
   for (const todo of todos) {
     const link = PUBLIC_BASE_URL ? `${PUBLIC_BASE_URL}/?${todo._taskGroup ? "group" : todo._absence ? "absence" : "todo"}=${encodeURIComponent(todo.groupId || todo.id)}` : "";
+    const people = todo._absence
+      ? String(db.users?.[todo.syncUser]?.name || "").trim()
+      : todo.assigneeIds.map(id => db.users?.[id]?.name || id).join(", ");
+    const summary = todo._absence
+      ? [todo.title, people].filter(Boolean).join(" – ")
+      : `${todo.urgent ? "!! " : ""}${todo._taskGroup ? "Skupina" : "TODO"}: ${todo.title}`;
     const description = [
       todo.client ? `Stranka: ${todo.client}` : "",
-      todo.assigneeIds.length ? `Za: ${todo.assigneeIds.map(id => db.users?.[id]?.name || id).join(", ")}` : "",
+      people ? `Za: ${people}` : "",
       todo._taskGroup ? (todo.members || []).map(member => `${member.title}${PUBLIC_BASE_URL ? `: ${PUBLIC_BASE_URL}/?todo=${encodeURIComponent(member.id)}` : ""}`).join("\n")
         : `Status: ${todo._absence ? "Odsotnost" : todoStatusDefinition(todo.status).label}`,
       todo.notes || "", link ? `Odpri v INDUS Ure: ${link}` : ""
@@ -4476,7 +4482,7 @@ function buildCalendarIcs(db, { userId = "", combined = false } = {}) {
     } else {
       lines.push(`DTSTART;VALUE=DATE:${icsDate(todo.date)}`, `DTEND;VALUE=DATE:${icsDate(planningCalendar.nextDay(endDate))}`);
     }
-    lines.push(`SUMMARY:${icsEscape(`${todo.urgent ? "!! " : ""}${todo._taskGroup ? "Skupina" : "TODO"}: ${todo.title}`)}`, `DESCRIPTION:${icsEscape(description)}`);
+    lines.push(`SUMMARY:${icsEscape(summary)}`, `DESCRIPTION:${icsEscape(description)}`);
     if (link) lines.push(`URL:${link}`);
     lines.push("END:VEVENT");
   }

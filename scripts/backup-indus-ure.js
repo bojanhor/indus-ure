@@ -19,11 +19,12 @@ const { retentionPolicy, retainLocal } = require("./backup-retention");
 const { driveRetentionPolicy, manageDriveRetention } = require("./drive-backup-retention");
 const { runBackupRetention, backupCleanupIssue } = require("../outputs/backup-status");
 const { writeReadableCsv } = require("./backup-readable-csv");
+const { verifyRecovery } = require("./verify-recovery");
 
 const execFileAsync = promisify(execFile);
 const DATABASE_URL = process.env.DATABASE_URL || "";
 const MEDIA_DIR = path.resolve(process.env.MEDIA_DIR || "/var/lib/indus-ure/media");
-const BACKUP_DIR = path.resolve(process.env.BACKUP_DIR || "/var/backups/indus-ure");
+const BACKUP_DIR = path.resolve(process.env.BACKUP_DIR || "/var/backups/indus-ure/offsite");
 const APP_DIR = path.resolve(__dirname, "..");
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || "";
 const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET || "";
@@ -204,7 +205,7 @@ async function dumpConsistentDatabase(pool, workDir, database, state, {
 }
 
 function baseRestoreGuide() {
-  return "INDUS URE - HITRA OBNOVA\n==========================\nPosodobljeno 11. 9. 2026. Velja za Ure, NE za Fakture.\nPodrobnosti: application/OPERATIONS.md in application/DEPLOY-UBUNTU.md.\n\nPaket vsebuje PostgreSQL bazo, priloge, kodo aplikacije in app-config.json. Datoteko app-config.json po pregledu obnovi v /var/lib/indus-ure/app-config.json (lastnik indus-ure, pravice 0600). V testnem okolju je v DATA_DIR. Namenoma NE vsebuje OAuth žetonov, prijavnih sej, hashov gesel, ICS povezav ali /etc/indus-ure.env.\ndatabase.dump in sanitized-state.sql sta zajeta v istem izvoženem PostgreSQL posnetku. Obnovi OBA iz ISTEGA paketa.\n\n1. Prenesi .tar.gz in istoimensko .sha256 datoteko. Preveri in razpakiraj v zasebno mapo:\n   sha256sum -c indus-ure-recovery-....tar.gz.sha256\n   mkdir restore && tar -xzf indus-ure-recovery-....tar.gz -C restore\n   chmod 0644 restore/database.dump restore/sanitized-state.sql\n   Uporabnik postgres potrebuje tudi prehod do te mape. Po obnovi odstrani njegov začasni dostop.\n\n2. Na ciljnem Ubuntu namesti Node 20+, PostgreSQL, nginx, git in tar ter obdelavo slik:\n   sudo apt-get install -y libvips-tools libheif-examples\n   Ustvari uporabnika indus-ure in mape po application/DEPLOY-UBUNTU.md.\n   NAJPREJ preveri obnovo v izolirani bazi in hash prilog. Za redno objavo je obvezen run-indus-ure-postgres-qa; obnovitev produkcije potrebuje posebej dovoljenje lastnika.\n\n3. Pred potrjeno produkcijsko obnovo naredi neodvisno kopijo trenutne baze, medijev in okolja. Ustavi aplikacijo IN vse skripte, timerje ali druge pisce baze. Preveri ciljni strežnik:\n   sudo systemctl stop indus-ure.service indus-ure-worker-digest.timer indus-ure-backup.timer\n   Preveri tudi morebitne že tekoče digest/backup storitve.\n\n4. BAZA - naslednji ukazi PREPIŠEJO indus_ure, nikoli indus_fakture:\n   sudo -u postgres dropdb --if-exists indus_ure\n   sudo -u postgres createdb --owner=indus_ure indus_ure\n   sudo -u postgres pg_restore --no-owner --no-acl --role=indus_ure -d indus_ure restore/database.dump\n   sudo -u postgres psql -v ON_ERROR_STOP=1 -d indus_ure -f restore/sanitized-state.sql\n   Ne izpusti indus_meta/storage_revision. Ne zaganjaj starega pisca brez CAS zaščite.\n\n5. PRILOGE IN KODA:\n   Ohranjen star MEDIA_DIR naj bo ločena pred-obnovitvena kopija; ne briši ga vnaprej.\n   Pripravi prazno /var/lib/indus-ure/media in vanjo kopiraj restore/media/.\n   Lastništvo indus-ure:indus-ure, zasebne mape 0700.\n   Kodo restore/application/ pripravi kot ločeno preverjeno izdajo, npm ci --omit=dev.\n   Ne prepisuj aktivne izdaje. Preklop izvedi šele po testih, z aplikacijo ustavljeno.\n   Nepovezane stare medijske datoteke se namenoma ohranijo; čiščenje ni del obnove.\n\n6. Ročno obnovi /etc/indus-ure.env iz LOČENEGA varnega zapisa:\n   DATABASE_URL, NODE_ENV=production, HOST=127.0.0.1, PORT=8123,\n   MEDIA_DIR=/var/lib/indus-ure/media, PUBLIC_BASE_URL=https://ure.indus.si,\n   Google OAuth, GOOGLE_DRIVE_BACKUP_PARENT_FOLDER_ID,\n   GOOGLE_DRIVE_TASKS_FOLDER_ID (Dokumenti/Preglednice), GOOGLE_DRIVE_OWNER_EMAIL,\n   BACKUP_DIR=/var/backups/indus-ure.\n   Lokalna javna prijava z geslom NI vključena. Google identitete uporabnikov ostanejo.\n   Izbirna servisna LAN prijava zahteva LAN_SUPPORT_LOGIN_ENABLED, LAN_SUPPORT_LOGIN_PASSWORD\n   (vsaj 24 znakov), izbiro obstoječega uporabnika ter preverjen LAN proxy;\n   natančna imena in omrežne pogoje preveri v OPERATIONS.md. Ne odpiraj je internetu.\n   Skrivnosti in sej ne kopiraj v chat ali Git.\n\n7. Namesti systemd/nginx datoteke iz application/deploy/, nato:\n   sudo systemctl daemon-reload\n   sudo systemctl start indus-ure.service\n   curl --fail http://127.0.0.1:8123/api/health\n   Preveri prijavo, opravilo, prilogo, obračun, števila vrstic in dnevnik napak.\n   Šele po uspešnem preverjanju ponovno vključi prej omogočene timerje.\n\n8. Kot Bojan v Nastavitvah ponovno poveži Google. ICS povezave in seje se ne obnovijo.\n   Ustvari nove read-only ICS povezave ter preveri uspešen nov recovery backup in Drive navodila.\n\nPred produkcijsko obnovo postopek preveri na ločenem testnem strežniku.\n";
+  return "INDUS URE - HITRA OBNOVA\n==========================\nPosodobljeno 2. 1. 2027. Velja za Ure, NE za Fakture.\nPodrobnosti: application/OPERATIONS.md in application/DEPLOY-UBUNTU.md.\n\nPaket vsebuje PostgreSQL bazo, priloge, kodo aplikacije in app-config.json. Datoteko app-config.json po pregledu obnovi v /var/lib/indus-ure/app-config.json (lastnik indus-ure, pravice 0600). V testnem okolju je v DATA_DIR. Namenoma NE vsebuje OAuth žetonov, prijavnih sej, hashov gesel, ICS povezav ali /etc/indus-ure.env.\ndatabase.dump in sanitized-state.sql sta zajeta v istem izvoženem PostgreSQL posnetku. Obnovi OBA iz ISTEGA paketa.\n\n1. Prenesi .tar.gz in istoimensko .sha256 datoteko. Preveri in razpakiraj v zasebno mapo:\n   sha256sum -c indus-ure-recovery-....tar.gz.sha256\n   umask 077\n   mkdir -m 0700 restore && tar --no-same-owner --no-same-permissions -xzf indus-ure-recovery-....tar.gz -C restore\n   chmod 0600 restore/database.dump restore/sanitized-state.sql\n   Datoteki odpre tvoja lupina. Uporabniku postgres ne odpiraj dostopa do mape ali datotek.\n\n2. Na ciljnem Ubuntu namesti Node 20+, PostgreSQL, nginx, git in tar ter obdelavo slik:\n   sudo apt-get install -y libvips-tools libheif-examples\n   Ustvari uporabnika indus-ure in mape po application/DEPLOY-UBUNTU.md.\n   NAJPREJ preveri obnovo v izolirani bazi in hash prilog. Za redno objavo je obvezen run-indus-ure-postgres-qa; obnovitev produkcije potrebuje posebej dovoljenje lastnika.\n\n3. Pred potrjeno produkcijsko obnovo naredi neodvisno kopijo trenutne baze, medijev in okolja. Ustavi aplikacijo IN vse skripte, timerje ali druge pisce baze. Preveri ciljni strežnik:\n   sudo systemctl stop indus-ure.service indus-ure-worker-digest.timer indus-ure-backup.timer\n   Preveri tudi morebitne že tekoče digest/backup storitve.\n\n4. BAZA - naslednji ukazi PREPIŠEJO indus_ure, nikoli indus_fakture:\n   sudo -u postgres dropdb --if-exists indus_ure\n   sudo -u postgres createdb --owner=indus_ure indus_ure\n   sudo -u postgres pg_restore --exit-on-error --no-owner --no-acl --role=indus_ure -d indus_ure < restore/database.dump\n   sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d indus_ure < restore/sanitized-state.sql\n   Ne izpusti indus_meta/storage_revision. Ne zaganjaj starega pisca brez CAS zaščite.\n\n5. PRILOGE IN KODA:\n   Ohranjen star MEDIA_DIR naj bo ločena pred-obnovitvena kopija; ne briši ga vnaprej.\n   Pripravi prazno /var/lib/indus-ure/media in vanjo kopiraj restore/media/.\n   Lastništvo indus-ure:indus-ure, zasebne mape 0700.\n   Kodo restore/application/ pripravi kot ločeno preverjeno izdajo, npm ci --omit=dev.\n   Ne prepisuj aktivne izdaje. Preklop izvedi šele po testih, z aplikacijo ustavljeno.\n   Nepovezane stare medijske datoteke se namenoma ohranijo; čiščenje ni del obnove.\n\n6. Ročno obnovi /etc/indus-ure.env iz LOČENEGA varnega zapisa:\n   DATABASE_URL, NODE_ENV=production, HOST=127.0.0.1, PORT=8123,\n   MEDIA_DIR=/var/lib/indus-ure/media, PUBLIC_BASE_URL=https://ure.indus.si,\n   Google OAuth, GOOGLE_DRIVE_BACKUP_PARENT_FOLDER_ID,\n   GOOGLE_DRIVE_TASKS_FOLDER_ID (Dokumenti/Preglednice), GOOGLE_DRIVE_OWNER_EMAIL,\n   BACKUP_DIR=/var/backups/indus-ure/offsite.\n   Lokalna javna prijava z geslom NI vključena. Google identitete uporabnikov ostanejo.\n   Izbirna servisna LAN prijava zahteva LAN_SUPPORT_LOGIN_ENABLED, LAN_SUPPORT_LOGIN_PASSWORD\n   (vsaj 24 znakov), izbiro obstoječega uporabnika ter preverjen LAN proxy;\n   natančna imena in omrežne pogoje preveri v OPERATIONS.md. Ne odpiraj je internetu.\n   Skrivnosti in sej ne kopiraj v chat ali Git.\n\n7. Namesti systemd/nginx datoteke iz application/deploy/, nato:\n   sudo systemctl daemon-reload\n   sudo systemctl start indus-ure.service\n   curl --fail http://127.0.0.1:8123/api/health\n   Preveri prijavo, opravilo, prilogo, obračun, števila vrstic in dnevnik napak.\n   Šele po uspešnem preverjanju ponovno vključi prej omogočene timerje.\n\n8. Kot Bojan v Nastavitvah ponovno poveži Google. ICS povezave in seje se ne obnovijo.\n   Ustvari nove read-only ICS povezave ter preveri uspešen nov recovery backup in Drive navodila.\n\nPred produkcijsko obnovo postopek preveri na ločenem testnem strežniku.\n";
 }
 function restoreGuide() {
   return baseRestoreGuide().replace("Posodobljeno 11. 9. 2026.", "Posodobljeno 23. 10. 2026.")
@@ -240,6 +241,18 @@ async function ensureTables(pool) {
 }
 async function recordRun(pool, id, status, data) {
   await pool.query("insert into indus_backup_runs (id, status, finished_at, data) values ($1, $2, now(), $3::jsonb) on conflict (id) do update set status = excluded.status, finished_at = excluded.finished_at, data = excluded.data", [id, status, JSON.stringify(data)]);
+  // Only operational metadata for completed backup jobs; never business rows.
+  // Keep the last year, at least 400 results and the last of each outcome.
+  try {
+    await pool.query(`with jobs as (
+      select id, finished_at,
+        row_number() over (order by finished_at desc, id desc) as recent,
+        row_number() over (partition by status order by finished_at desc, id desc) as by_status
+      from indus_backup_runs where finished_at is not null and status in ('success','failed')
+    ) delete from indus_backup_runs where id in (
+      select id from jobs where recent > 400 and by_status > 1 and finished_at < now() - interval '1 year'
+    )`);
+  } catch { process.stderr.write("Preveri hrambo dnevnika kopij Ur.\n"); }
 }
 async function clearBackupAlerts(pool) {
   // A successful retry proves the current backup is healthy, but it must not erase a failed backup before it is seen.
@@ -354,6 +367,42 @@ async function inspectOrMarkDriveRetention({ markOnly = false, requiredArchive }
     await pool.end();
   }
 }
+// A prolonged Drive outage must not fill storage with one new copy per retry.
+// Under the backup lock, publish a private, content-addressed rescue link
+// before any network call. Never rotate regular backups on a failed upload.
+async function storeLocalFallback(directory, archive, checksum) {
+  const name = `indus-ure-local-only-${checksum}.tar.gz`;
+  const rescue = path.join(directory, name);
+  const stat = await fsp.lstat(archive);
+  if (!stat.isFile() || !/^[0-9a-f]{64}$/.test(checksum) || (stat.mode & 0o077)) throw new Error("Nevarna lokalna kopija.");
+  try { await fsp.link(archive, rescue); }
+  catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    const saved = await fsp.lstat(rescue);
+    if (!saved.isFile() || saved.uid !== stat.uid || await sha256(rescue) !== checksum) throw error;
+  }
+  for (const other of await fsp.readdir(directory)) {
+    const match = /^indus-ure-local-only-([0-9a-f]{64})\.tar\.gz$/.exec(other);
+    if (!match || other === name) continue;
+    const file = path.join(directory, other);
+    const prev = await fsp.lstat(file);
+    if (!prev.isFile() || prev.uid !== stat.uid || prev.nlink !== 1 || (prev.mode & 0o077)
+        || await sha256(file) !== match[1]) continue;
+    const current = await fsp.lstat(file);
+    if (current.ino === prev.ino && current.dev === prev.dev && current.ctimeMs === prev.ctimeMs) await fsp.unlink(file);
+  }
+  return rescue;
+}
+
+async function publishLocal(directory, archive, checksumPath, rescue) {
+  const target = path.join(directory, path.basename(archive));
+  await fsp.link(archive, target);
+  try { await fsp.link(checksumPath, target + ".sha256"); }
+  catch (err) { await fsp.unlink(target); throw err; }
+  const saved = await fsp.lstat(rescue), published = await fsp.lstat(target);
+  if (saved.ino === published.ino && saved.dev === published.dev) await fsp.unlink(rescue);
+}
+
 async function main() {
   const id = `backup-${stamp()}-${crypto.randomBytes(4).toString("hex")}`;
   const pool = poolForDatabase(); let work = "", backupLock = null;
@@ -367,7 +416,7 @@ async function main() {
     await fsp.mkdir(BACKUP_DIR, { recursive: true, mode: 0o700 });
     work = await fsp.mkdtemp(path.join(BACKUP_DIR, ".working-"));
     const database = path.join(work, "database.dump"), state = path.join(work, "sanitized-state.sql"), media = path.join(work, "media"), application = path.join(work, "application"), guide = path.join(work, "RESTORE-INDUS-URE.txt"), manifestPath = path.join(work, "manifest.json");
-    const archive = path.join(BACKUP_DIR, `indus-ure-recovery-${stamp()}.tar.gz`), checksumPath = `${archive}.sha256`;
+    const archive = path.join(work, `indus-ure-recovery-${stamp()}.tar.gz`), checksumPath = `${archive}.sha256`;
     await fsp.mkdir(media, { recursive: true, mode: 0o700 });
     const createdAt = new Date().toISOString();
     const { readableCsv, mediaIndex } = await dumpConsistentDatabase(pool, work, database, state, { metadata: { backupId: id, createdAt } });
@@ -380,22 +429,27 @@ async function main() {
     await fsp.writeFile(guide, restoreGuide(), { mode: 0o600 });
     const mediaFiles = await mediaManifest(media);
     const mediaIntegrity = checkMediaIntegrity(mediaIndex, mediaFiles);
-    const manifest = { format: "indus-ure-recovery-v2", id, createdAt, readableCsv, application: "INDUS URE", database: "database.dump", sanitizedState: "sanitized-state.sql", media: "media", applicationSource: "application", configuration: "app-config.json", applicationSecretsIncluded: false, excluded: ["OAuth tokens", "password hashes", "active sessions", "ICS feed tokens", "server environment secrets"], mediaFiles, mediaIntegrity, verification: ["local tar listing", "SHA-256 sidecar", "Google Drive size", "Google Drive MD5", "fresh Drive metadata read"], restore: "Follow RESTORE-INDUS-URE.txt." };
+    const manifest = { format: "indus-ure-recovery-v2", id, createdAt, readableCsv, application: "INDUS URE", database: "database.dump", sanitizedState: "sanitized-state.sql", media: "media", applicationSource: "application", configuration: "app-config.json", applicationSecretsIncluded: false, excluded: ["OAuth tokens", "password hashes", "active sessions", "ICS feed tokens", "server environment secrets"], mediaFiles, mediaIntegrity, verification: ["local tar listing", "isolated PostgreSQL restore and media verification", "SHA-256 sidecar", "Google Drive size", "Google Drive MD5", "fresh Drive metadata read"], restore: "Follow RESTORE-INDUS-URE.txt." };
     await fsp.writeFile(manifestPath, JSON.stringify(manifest, null, 2), { mode: 0o600 });
     await execFileAsync("tar", ["-C", work, "-czf", archive, "database.dump", "sanitized-state.sql", "dogodki.csv", "vpisi-ur.csv", "media", "application", "app-config.json", "RESTORE-INDUS-URE.txt", "manifest.json"], { maxBuffer: 2 * 1024 * 1024 });
     await verifyLocalArchive(archive);
+    const restoreCheck = await verifyRecovery(archive);
+    if (restoreCheck.status !== "ok") throw new Error("Preizkus obnovitve ni uspel.");
     const checksum = await sha256(archive);
     await fsp.writeFile(checksumPath, `${checksum}  ${path.basename(archive)}\n`, { mode: 0o600 });
+    const rescue = await storeLocalFallback(BACKUP_DIR, archive, checksum);
     const drive = await driveForOwner(pool), folderId = await backupFolder(pool, drive);
-    const [remoteArchive, remoteChecksum, instructions] = await Promise.all([
-      upload(drive, folderId, archive, PURPOSE.archive, id), upload(drive, folderId, checksumPath, PURPOSE.checksum, id, "text/plain"), upsertInstructions(drive, folderId, guide)
-    ]);
+    // Never leave an orphaned large upload if its small sidecar cannot be written.
+    const instructions = await upsertInstructions(drive, folderId, guide);
+    const remoteChecksum = await upload(drive, folderId, checksumPath, PURPOSE.checksum, id, "text/plain");
+    const remoteArchive = await upload(drive, folderId, archive, PURPOSE.archive, id);
     const [archiveCheck, checksumCheck] = await Promise.all([verifyDrive(drive, folderId, archive, remoteArchive), verifyDrive(drive, folderId, checksumPath, remoteChecksum)]);
     const readableFiles = [];
     // Publish only fully generated files AFTER the recovery archive is verified.
     // Updates retain IDs/sharing; no deletion and no accumulating daily CSV copies.
     for (const file of readableCsv) readableFiles.push(await upsertReadableCsv(drive, folderId, path.join(work, file.name), { ...file, backupId: id, createdAt }));
-    const result = { id, status: "success", createdAt: manifest.createdAt, readableFiles, mediaIntegrity, recoveryFile: path.basename(archive), checksumFile: path.basename(checksumPath), bytes: archiveCheck.bytes, md5: archiveCheck.md5, sha256: checksum, driveFileId: archiveCheck.id, driveChecksumFileId: checksumCheck.id, driveFolderId: folderId, verified: { localArchive: true, driveSize: true, driveMd5: true, freshDriveRead: true, restoreInstructions: Boolean(instructions.id), readableCsv: readableFiles.length === 2 } };
+    const result = { id, status: "success", createdAt: manifest.createdAt, readableFiles, mediaIntegrity, restoreCheck, recoveryFile: path.basename(archive), checksumFile: path.basename(checksumPath), bytes: archiveCheck.bytes, md5: archiveCheck.md5, sha256: checksum, driveFileId: archiveCheck.id, driveChecksumFileId: checksumCheck.id, driveFolderId: folderId, verified: { restored: restoreCheck.status === "ok", localArchive: true, driveSize: true, driveMd5: true, freshDriveRead: true, restoreInstructions: Boolean(instructions.id), readableCsv: readableFiles.length === 2 } };
+    await publishLocal(BACKUP_DIR, archive, checksumPath, rescue);
     await runBackupRetention(result, {
       drive: () => manageDriveRetention(drive, folderId, { directory: BACKUP_DIR, verifiedBackup: result, policy: offsiteRetentionPolicy, allowPermanentDelete: process.env.BACKUP_OFFSITE_DELETE_APPROVED === "true" }),
       local: () => retainLocal(BACKUP_DIR, { verifiedBackup: result, policy: localRetentionPolicy }),
@@ -423,6 +477,7 @@ async function main() {
   }
 }
 if (require.main === module) {
+  process.umask(0o077);
   if (process.argv.length === 2) main();
   else if (process.argv.length === 3 && process.argv[2] === "--inspect-retention") {
     inspectOrMarkDriveRetention().then(result => process.stdout.write(JSON.stringify(result) + "\n"))
@@ -430,3 +485,5 @@ if (require.main === module) {
   } else { process.stderr.write("Neveljavni argumenti. Za pregled uporabi --inspect-retention.\n"); process.exitCode = 1; }
 }
 module.exports = { dumpConsistentDatabase, dumpDatabase, writeSanitizedState, mediaManifest, checkMediaIntegrity, verifyLocalArchive, sanitize, restoreGuide, inspectOrMarkDriveRetention, upsertReadableCsv };
+module.exports.storeLocalFallback = storeLocalFallback;
+module.exports.publishLocal = publishLocal;

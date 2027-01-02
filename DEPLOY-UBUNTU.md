@@ -17,12 +17,29 @@ Samo TCP 80 in 443 sta javna; 8081 je po potrebi samo LAN diagnostični port.
 ## 0. Pred preklopom
 
 1. Začasno ustavi vnos novih podatkov za čas preklopa.
-2. Naredi neodvisen pred-migracijski dump trenutne baze:
+2. Za neodvisen lokalni posnetek baze uporabi spodnji ukaz. Namesti ga iz
+   preverjene izdaje (tudi na starem strežniku pred prvim preklopom).
+   Obstoječim mapam ne spreminjaj lastnika ali dovoljenj. Pri novi namestitvi
+   po potrebi ustvari najprej manjkajoče mape iz naslednje točke.
 
 ```bash
-sudo -u postgres pg_dump -Fc indus_ure > /var/backups/indus-ure/pre-v2.dump
-sudo sha256sum /var/backups/indus-ure/pre-v2.dump
+sudo install -o root -g root -m 0755 deploy/indus-ure-local-dump /usr/local/sbin/indus-ure-local-dump
+sudo -u postgres /usr/local/sbin/indus-ure-local-dump
 ```
+
+Ukaz uporablja lokalni PostgreSQL na 5432, brez prenosa. Pred objavo preizkusi
+obnovo v začasnem PostgreSQL 18 samo prek zasebne vtičnice in obdrži zadnjih
+7 tako preverjenih ročnih kopij. Ne ureja starih ročnih izvozov. Vrne pot
+do novega `database.dump` v zasebni podmapi `manual/` (0700); dump in njegova
+kontrolna datoteka sta 0600. Ob napaki ne uporabljaj delnega posnetka. To je
+celotna občutljiva baza, brez prilog in kode. Ne pošiljaj je na Drive. Ne
+preusmerjaj izpisa `sudo -u postgres pg_dump` iz navadne lupine: takrat
+datoteko s svojimi pravicami ustvari klicatelj.
+
+Za obnovo tudi iz starih paketov ne uporabi starega navodila za 0644. V
+zasebni mapi (0700, `umask 077`) ohrani dump in SQL na 0600. Datoteki naj
+odpre lastnik prek preusmeritve `<` v `pg_restore` in `psql -X`. Samo za
+paket recovery uvozi še pripadajoči `sanitized-state.sql` iz istega paketa.
 
 ## 1. Sistemske zahteve in uporabnik
 
@@ -31,7 +48,9 @@ sudo apt update
 sudo apt install -y git nginx postgresql postgresql-contrib tar certbot python3-certbot-nginx libvips-tools libheif-examples
 sudo useradd --system --home /var/lib/indus-ure --create-home --shell /usr/sbin/nologin indus-ure || true
 sudo install -d -o indus-ure -g indus-ure -m 0700 /var/lib/indus-ure/media
-sudo install -d -o indus-ure -g indus-ure -m 0700 /var/backups/indus-ure
+sudo test -d /var/backups/indus-ure || sudo install -d -o root -g root -m 0711 /var/backups/indus-ure
+sudo test -d /var/backups/indus-ure/manual || sudo install -d -o postgres -g postgres -m 0700 /var/backups/indus-ure/manual
+sudo test -d /var/backups/indus-ure/offsite || sudo install -d -o indus-ure -g indus-ure -m 0700 /var/backups/indus-ure/offsite
 sudo install -d -o root -g root -m 0755 /opt/indus-ure/releases
 ```
 
@@ -84,7 +103,7 @@ MAX_VIDEO_BYTES=209715200
 GOOGLE_DRIVE_BACKUP_PARENT_FOLDER_ID=1_z_1I_wX8-VR0K9rXj7BHRFwc--00Ul5
 GOOGLE_DRIVE_OWNER_EMAIL=bojan@indus.si
 
-BACKUP_DIR=/var/backups/indus-ure
+BACKUP_DIR=/var/backups/indus-ure/offsite
 ```
 
 Google OAuth client potrebuje redirect URL natanko
@@ -180,10 +199,13 @@ Po prvem uspešnem Google loginu se Bojan v aplikaciji v meniju poveže z Google
 Drive. To ponovno potrdi ožje dovoljenje `drive.file`; Calendar in Sheets
 nista zahtevana.
 
-Nato namesti nočni recovery backup:
+Nato namesti nočni recovery backup. Ročni zagon iste storitve s
+`systemctl start` prav tako vključuje prenos na Drive in politiko hrambe.
+Za izključno lokalni posnetek baze glej točko 0.
 
 ```bash
 sudo install -o root -g root -m 0755 deploy/indus-ure-backup /usr/local/sbin/indus-ure-backup
+sudo install -o root -g root -m 0755 deploy/indus-ure-local-dump /usr/local/sbin/indus-ure-local-dump
 sudo install -o root -g root -m 0644 deploy/indus-ure-backup.service /etc/systemd/system/indus-ure-backup.service
 sudo install -o root -g root -m 0644 deploy/indus-ure-backup.timer /etc/systemd/system/indus-ure-backup.timer
 sudo systemctl daemon-reload

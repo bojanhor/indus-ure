@@ -665,7 +665,10 @@ ni del sanitiziranega recovery izvoza; po obnovi se povezava ponovno potrdi.
   obnovi v ločeno bazo/mapo, preveri število vrstic, reference in medijske hashe.
 - Obnova v pravo bazo je destruktiven poseg: zahteva izrecno izbiro kopije,
   dodatni dump trenutnega stanja in ustavitev aplikacije ter zunanjih skript.
-  Uporabi natančna navodila znotraj izbranega arhiva. Nikoli ne obnovi
+  Starega navodila za chmod 0644 ne uporabi: mapa 0700, datoteki 0600,
+  umask 077; lastnik prek preusmeritve stdin (<) odpre dump za pg_restore
+  in iz iste kopije sanitized-state.sql za psql -X -v ON_ERROR_STOP=1.
+  Glej tudi DEPLOY-UBUNTU.md. Nikoli ne obnovi
   samo kode iz časa pred relacijsko migracijo nad novo poslovno bazo.
 - Rollback na izdajo brez CAS varovala ponovno uvede tveganje sočasnih
   prepisov. Tak rollback je samo nadzorovan izhod v sili ob ustavljenih
@@ -674,6 +677,28 @@ ni del sanitiziranega recovery izvoza; po obnovi se povezava ponovno potrdi.
   podporo, ponovno poveži Google, ustvari nove ICS povezave in preveri backup.
 
 ## Datoteke po brisanju
+
+### Preizkus vsake kopije (2. 1. 2027)
+
+- Redna in predobjavna kopija se pred prenosom dejansko obnovi. Potrebni so
+  PostgreSQL 18 (strežnik in odjemalec), prostor v /var/tmp in uporabnik
+  indus-ure. Preizkus bere lasten nov arhiv, ne izvaja priložene aplikacije in
+  ne uporablja živega PostgreSQL. Začasen strežnik ima samo zasebno vtičnico.
+  Preverijo se oba dela baze, reference in SHA-256 vseh datotek v manifestu.
+  Ob napaki ni objave ali rotacije; preveri opozorilo in zadnji dober paket.
+  Rezultat je v indus_backup_runs.data.restoreCheck. Zgodovina zaključenih
+  izvajanj: leto dni, najmanj 400 zapisov in zadnji izid vsake vrste.
+- Ob izpadu Driva ostane lokalna kopija indus-ure-local-only-<SHA256>.tar.gz
+  v BACKUP_DIR. Pred uporabo primerjaj sha256sum z imenom. Nadomesti jo šele
+  naslednji preverjeni lokalni paket. Po uspehu ostane v običajni rotaciji.
+- Ročno brez Driva: sudo -u postgres /usr/local/sbin/indus-ure-local-dump.
+  Samo baza, brez prilog, lahko vsebuje skrivnosti! Uporabi samo lokalno.
+  Izoliran preizkus uvoza; ohrani zadnjih 7 novih preverjenih posnetkov.
+  Starih ročnih kopij izven tega formata ne odstranjuj brez pregleda.
+- Za samostojni zagon konzola ni pogoj. Obnovi še media in app-config.json,
+  namesti odvisnosti po package-lock.json in zagotovi ločene poverilnice.
+  V izolaciji preveri /api/health, prijavo, podatke in prenos znane priloge
+  tudi po ponovnem zagonu. To je ločen test od preizkusa vsake kopije.
 
 ### Samodejna lokalna hramba recovery kopij (23. 9. 2026)
 

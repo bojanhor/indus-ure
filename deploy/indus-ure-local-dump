@@ -1,0 +1,95 @@
+#!/bin/bash
+# Database only. Never upload; restore only on the private verification socket.
+set -euo pipefail
+umask 077
+export PATH=/usr/lib/postgresql/18/bin:/usr/bin:/bin LC_ALL=C
+base=/var/backups/indus-ure/manual
+keep=7
+[[ $# == 0 && $(id -un) == postgres ]] || exit 2
+cd -P -- "$base"
+[[ $PWD == "$base" && $(stat -c '%u:%a' .) == "$EUID:700" ]] || exit 3
+exec 9< .
+flock -xn 9 || exit 75
+
+# The leading dot excludes incomplete runs from retention. A successful rename
+# publishes the dump and its sidecar together, on the same filesystem.
+work=$(mktemp -d "$base/.indus-ure-$(date -u +%Y%m%dT%H%M%S.%NZ)-XXXXXXXX")
+name=${work##*/.}
+clean=(env -i PATH="$PATH" HOME="$work" LC_ALL=C PGUSER=postgres PGHOST="$work" PGPORT=55439)
+stop_cluster() {
+  if [[ -e "$work/pg/postmaster.pid" ]]; then
+    "${clean[@]}" pg_ctl -D "$work/pg" -m fast -w stop >/dev/null || return 1
+  fi
+}
+cleanup() {
+  [[ -n "$work" && $work == "$base"/.indus-ure-* && -d "$work" && ! -L "$work" ]] || return 0
+  stop_cluster || return 1
+  rm -rf --one-file-system -- "$work"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+cd -- "$work"
+set -C
+"${clean[@]}" pg_dump --host=/var/run/postgresql --port=5432 --username=postgres --no-password \
+  --format=custom --dbname=indus_ure > database.dump.partial
+[[ $(stat -c %a database.dump.partial) == 600 ]] || exit 4
+
+# Never use the production socket for a restore. Require a private directory,
+# peer authentication, no TCP and a distinct, unprivileged database owner.
+"${clean[@]}" initdb -D "$work/pg" --no-sync --auth-local=peer --auth-host=reject \
+  --locale=C.UTF-8 --encoding=UTF8 >/dev/null
+"${clean[@]}" pg_ctl -D "$work/pg" -l /dev/null -w -o \
+  "-c listen_addresses= -k $work -p 55439 -c unix_socket_permissions=0700 -c shared_buffers=16MB -c max_connections=12" start 9<&- >/dev/null
+psql_private() {
+  "${clean[@]}" psql -XAtq --no-password -v ON_ERROR_STOP=1 -d "$1" -c "$2"
+}
+[[ $(psql_private postgres "SELECT current_setting('data_directory') WHERE current_setting('listen_addresses') = ''") == "$work/pg" ]] || exit 5
+psql_private postgres 'CREATE ROLE check_owner NOLOGIN'
+"${clean[@]}" createdb --owner=check_owner restore_check
+"${clean[@]}" pg_restore --no-owner --no-acl --no-tablespaces --exit-on-error \
+  --no-password --role=check_owner -d restore_check < database.dump.partial 2>/dev/null || {
+    echo "Manual backup: isolated restore failed." >&2
+    exit 5
+  }
+[[ $(psql_private restore_check "SELECT EXISTS(SELECT 1 FROM pg_tables WHERE schemaname='public')") == t ]] || exit 5
+stop_cluster
+rm -rf --one-file-system -- "$work/pg"
+mv -- database.dump.partial database.dump
+sha256sum database.dump > database.dump.sha256
+cd -- "$base"
+
+# Only the format introduced with restore verification is eligible. Keep old
+# ad-hoc names and unrelated files untouched. Do not follow links or accept
+# foreign sidecar paths, extra files, changed ownership or weaker modes.
+shopt -s nullglob dotglob
+check_pair() (
+  [[ -d $1 && ! -L $1 ]] || return 1
+  cd -P -- "$1" || return 1
+  [[ $PWD == "$base/$1" && $(stat -c '%u:%a' .) == "$EUID:700" ]] || return 1
+  entries=(*)
+  [[ ${#entries[@]} == 2 ]] || return 1
+  for file in database.dump database.dump.sha256; do
+    [[ -f $file && ! -L $file && -s $file && $(stat -c '%u:%a:%h' "$file") == "$EUID:600:1" ]] || return 1
+  done
+  [[ $(stat -c %s database.dump.sha256) == 80 ]] || return 1
+  grep -qxE '[a-f0-9]{64}  database\.dump' database.dump.sha256 || return 1
+  sha256sum --check --status database.dump.sha256
+)
+check_pair ".$name"
+managed=()
+for dir in indus-ure-*; do
+  [[ $dir =~ ^indus-ure-[0-9]{8}T[0-9]{6}\.[0-9]{9}Z-[a-zA-Z0-9]{8}$ ]] || continue
+  check_pair "$dir" || { echo "Manual backup: retained pair invalid; no rotation." >&2; exit 6; }
+  managed+=("$dir")
+done
+[[ ! -e $name && ! -L $name ]] || exit 6
+mv -T -- "$work" "$name"
+work=
+check_pair "$name"
+for ((i=0; i <= ${#managed[@]} - keep; i++)); do
+  dir=${managed[i]}
+  check_pair "$dir"
+  rm -- "$dir/database.dump.sha256" "$dir/database.dump"
+  rmdir -- "$dir"
+done
+printf '%s\n' "$base/$name/database.dump"

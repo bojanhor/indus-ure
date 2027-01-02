@@ -1,3 +1,4 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+umask 077
 exec /usr/bin/node /opt/indus-ure/current/scripts/backup-indus-ure.js

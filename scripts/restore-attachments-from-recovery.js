@@ -6,9 +6,8 @@
 const crypto = require("crypto");
 const fs = require("fs");
 const fsp = fs.promises;
-const os = require("os");
 const path = require("path");
-const { execFile } = require("child_process");
+const { execFile, execFileSync } = require("child_process");
 const { promisify } = require("util");
 const { Pool } = require("pg");
 
@@ -49,21 +48,17 @@ async function main() {
   if (!process.env.DATABASE_URL || !mediaDir) throw new Error("DATABASE_URL ali MEDIA_DIR manjka.");
   if (apply && typeof process.getuid === "function" && process.getuid() !== 0) throw new Error("Dejansko obnovo zaženi prek sudo.");
 
-  const stage = await fsp.mkdtemp(path.join(os.tmpdir(), "indus-ure-attachment-restore-"));
   const stagingDb = `indus_ure_recovery_${crypto.randomBytes(5).toString("hex")}`;
-  const dump = path.join(stage, "database.dump");
   const copied = [];
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
   let databaseCreated = false;
   try {
-    await fsp.chmod(stage, 0o755);
-    await fsp.writeFile(dump, await tarBuffer(archive, "database.dump"), { mode: 0o644 });
-    // A restrictive caller umask must not prevent pg_restore (postgres) from
-    // reading this throwaway staging copy.
-    await fsp.chmod(dump, 0o644);
+    const dump = await tarBuffer(archive, "database.dump");
     await asPostgres(["createdb", stagingDb]);
     databaseCreated = true;
-    await asPostgres(["pg_restore", "--no-owner", "--no-acl", "-d", stagingDb, dump]);
+    // Let postgres read the dump from stdin without exposing a temporary copy.
+    execFileSync("runuser", ["-u", "postgres", "--", "pg_restore", "--exit-on-error",
+      "--no-owner", "--no-acl", "-d", stagingDb], { input: dump, stdio: ["pipe", "ignore", "pipe"] });
     const [backupRows, archiveFiles] = await Promise.all([readBackupRows(stagingDb), archiveEntries(archive)]);
     const candidates = new Map();
     for (const row of backupRows) {
@@ -127,7 +122,6 @@ async function main() {
   } finally {
     await pool.end();
     if (databaseCreated) await asPostgres(["dropdb", "--if-exists", stagingDb]).catch(() => {});
-    await fsp.rm(stage, { recursive: true, force: true }).catch(() => {});
   }
 }
 

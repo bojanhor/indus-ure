@@ -50,6 +50,24 @@ test("absence exports whitelist neutral fields and respect each calendar viewer"
   assert.deepEqual(backup.snapshot.absences, db.absences);
   assert.deepEqual(restoredBrowserState(db, backup).absences, db.absences);
 });
+
+test("ICS names the absent worker, not the viewer, in personal and combined feeds", () => {
+  const { buildCalendarIcs } = require("../outputs/server");
+  const db = { todos: [], users: {
+    worker: { id: "worker", role: "worker", name: "Štajerc", email: "worker@example.test" },
+    viewer: { id: "viewer", role: "worker", name: "Ibro" }
+  }, absences: [{ id: "shared", workerId: "worker", viewerIds: ["viewer"], date: "2026-12-30",
+    endDate: "2026-12-31", reason: "vacation", comment: "zasebni komentar" }] };
+  for (const feed of [{ userId: "worker" }, { userId: "viewer" }, { combined: true }]) {
+    const ics = buildCalendarIcs(db, feed);
+    assert.match(ics, /^SUMMARY:Odsotnost – Štajerc\r?$/m);
+    assert.match(ics, /^UID:planning-absence-shared@indus-ure\r?$/m);
+    assert.doesNotMatch(ics, /vacation|Dopust|zasebni komentar|worker@example/);
+  }
+  db.users.worker.name = "  ";
+  assert.match(buildCalendarIcs(db, { combined: true }), /^SUMMARY:Odsotnost\r?$/m);
+});
+
 const { APP, SCOPES, calendarPlans, controlledEvent, createGooglePlanningCalendar } = require("../outputs/google-planning-calendar");
 const { createCalendarSyncStore } = require("../outputs/calendar-sync-store");
 const { createCalendarHttp } = require("../outputs/calendar-http");

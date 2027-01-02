@@ -239,11 +239,62 @@ test("a failed recovery dump releases its transaction without publishing metadat
   assert.deepEqual(steps.slice(-2), ["rollback", "release"]);
 });
 
-test("recovery guide makes dump readable and restores with the application role", () => {
+test("offline retries keep one verified rescue; publication leaves regular and unknown files intact", {
+  skip: process.platform === "win32" && "Unix permissions"
+}, async t => {
+  const { storeLocalFallback, publishLocal } = require("../scripts/backup-indus-ure");
+  const io = require("node:fs/promises");
+  const dir = await io.mkdtemp(path.join(require("node:os").tmpdir(), "ure-outage-"));
+  t.after(() => io.rm(dir, { recursive: true, force: true }));
+  const work = await io.mkdtemp(path.join(dir, ".working-"));
+  const file = path.join(work, "test.tar.gz");
+  const existing = path.join(dir, "keep.dump");
+  await io.writeFile(existing, "original");
+  const bad = path.join(dir, "indus-ure-local-only-" + "0".repeat(64) + ".tar.gz");
+  await io.writeFile(bad, "bad", { mode: 0o600 });
+  const hash = data => require("node:crypto").createHash("sha256").update(data).digest("hex");
+  await io.writeFile(file, "first", { mode: 0o600 });
+  const first = await storeLocalFallback(dir, file, hash("first"));
+  await io.unlink(file);
+  assert.equal(await io.readFile(first, "utf8"), "first");
+  await io.writeFile(file, "second", { mode: 0o600 });
+  const second = await storeLocalFallback(dir, file, hash("second"));
+  await assert.rejects(io.stat(first), { code: "ENOENT" });
+  await assert.rejects(publishLocal(dir, file, file + ".sha256", second));
+  assert.equal(await io.readFile(second, "utf8"), "second");
+  await io.writeFile(file + ".sha256", hash("second"), { mode: 0o600 });
+  await publishLocal(dir, file, file + ".sha256", second);
+  await assert.rejects(io.stat(second), { code: "ENOENT" });
+  assert.equal(await io.readFile(path.join(dir, "test.tar.gz"), "utf8"), "second");
+  assert.equal(await io.readFile(existing, "utf8"), "original");
+  assert.equal(await io.readFile(bad, "utf8"), "bad");
+});
+
+test("backup entry points restrict permissions before creating files", () => {
+  const file = name => fs.readFileSync(path.join(__dirname, "..", name), "utf8");
+  assert.match(file("deploy/indus-ure-backup.service"), /^UMask=0077\s*$/m);
+  assert.match(file("deploy/indus-ure-backup"), /umask 077\s+exec \/usr\/bin\/node/);
+  assert.match(file("scripts/backup-indus-ure.js"), /process\.umask\(0o077\);\s+if \(process\.argv\.length === 2\) main/);
+  const manual = file("deploy/indus-ure-local-dump");
+  assert.match(manual, /umask 077[^]*mktemp -d[^]*pg_dump[^]*database\.dump\.partial/);
+  assert.match(manual, /sha256sum --check --status/);
+  const qa = file("scripts/server/run-indus-ure-postgres-qa");
+  for (const line of qa.split("\n").filter(line => line.includes("pg_dump "))) {
+    assert.match(line, /^\(umask 077; /);
+  }
+  const attachments = file("scripts/restore-attachments-from-recovery.js");
+  assert.doesNotMatch(attachments, /0o644|0o755/);
+  assert.match(attachments, /input: dump/);
+});
+
+test("recovery reads private dump and state via stdin with the application role", () => {
   assert.match(restoreGuide(), /mediaIntegrity.*warning.*indus_attachments/);
-  const source = fs.readFileSync(path.join(__dirname, "..", "scripts", "backup-indus-ure.js"), "utf8");
-  assert.match(source, /chmod 0644 restore\/database\.dump restore\/sanitized-state\.sql/);
-  assert.match(source, /pg_restore --no-owner --no-acl --role=indus_ure -d indus_ure restore\/database\.dump/);
+  const source = restoreGuide();
+  assert.match(source, /umask 077\s+mkdir -m 0700 restore/);
+  assert.match(source, /chmod 0600 restore\/database\.dump restore\/sanitized-state\.sql/);
+  assert.doesNotMatch(source, /chmod 0644 restore/);
+  assert.match(source, /pg_restore --exit-on-error --no-owner --no-acl --role=indus_ure -d indus_ure < restore\/database\.dump/);
+  assert.match(source, /psql -X -v ON_ERROR_STOP=1 -d indus_ure < restore\/sanitized-state\.sql/);
   assert.match(source, /apt-get install -y libvips-tools libheif-examples/);
   const deployGuide = fs.readFileSync(path.join(__dirname, "..", "DEPLOY-UBUNTU.md"), "utf8");
   assert.match(deployGuide, /libvips-tools libheif-examples/);
