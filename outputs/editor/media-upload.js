@@ -11,12 +11,10 @@ function createMediaUpload({
   createLocalUuid,
   createPdfThumbnailSafely,
   escapeHtml,
-  findTodoClient,
   isNewTodoCreationDialog,
   isPdfAttachment,
   isSupportedImageFile,
   isVideoAttachment,
-  normalizeClientName,
   openAttachmentPreview,
   openPhotoEditor,
   refreshSessionSecurityContext,
@@ -50,15 +48,18 @@ function todoDriveFileLabel(file) {
     }
 
 function renderTodoDriveFilesHtml(files, { removable = false } = {}) {
-      return (files || []).map((file) => `
+      return (files || []).map((file) => {
+        const label = `<span class="todo-drive-kind">${todoDriveFileLabel(file)}</span>
+            <span>${escapeHtml(file.name || `Google ${todoDriveFileLabel(file)}`)}</span>`;
+        const canOpen = file.kind === "video" || (state.googleSignedIn && state.sessionExpiresAt > Date.now());
+        return `
         <div class="todo-drive-file-row">
-          <a class="todo-drive-file-link" href="${escapeHtml(file.url)}" target="_blank" rel="noopener noreferrer">
-            <span class="todo-drive-kind">${todoDriveFileLabel(file)}</span>
-            <span>${escapeHtml(file.name || `Google ${todoDriveFileLabel(file)}`)}</span>
-          </a>
+          ${canOpen
+            ? `<a class="todo-drive-file-link" href="${escapeHtml(file.url)}" target="_blank" rel="noopener noreferrer">${label}</a>`
+            : `<button class="todo-drive-file-link" type="button" data-google-login-required>${label}</button>`}
           ${removable ? `<button class="danger remove-todo-drive-file" type="button" data-drive-file-id="${escapeHtml(file.id)}">Odstrani</button>` : ""}
-        </div>
-      `).join("");
+        </div>`;
+      }).join("");
     }
 
 function renderTodoFormDriveFiles() {
@@ -66,35 +67,6 @@ function renderTodoFormDriveFiles() {
       if ($("todoDialog").open) scheduleTodoCreationDraftSave();
     }
 
-
-async function createTodoGoogleDriveFile(kind) {
-      const title = $("todoFormTask").value.trim();
-      if (!title) {
-        $("todoFormTask").focus();
-        showNotice("Najprej vpiši ime opravila.");
-        return;
-      }
-      const client = findTodoClient($("todoFormClient").value);
-      const buttons = [...document.querySelectorAll("[data-create-drive]")];
-      buttons.forEach((button) => { button.disabled = true; });
-      try {
-        const data = await api("/api/todos/drive-files", {
-          method: "POST",
-          body: JSON.stringify({
-            kind,
-            title,
-            client: client?.name || normalizeClientName($("todoFormClient").value)
-          })
-        });
-        if (!data?.driveFile) throw new Error("Google datoteke ni bilo mogoče ustvariti.");
-        if (!state.todoDialogDriveFiles.some((file) => file.fileId === data.driveFile.fileId)) {
-          state.todoDialogDriveFiles.push(data.driveFile);
-          renderTodoFormDriveFiles();
-        }
-      } finally {
-        buttons.forEach((button) => { button.disabled = false; });
-      }
-    }
 
 function todoVideoMimeType(file) {
       const nativeType = String(file?.type || "").split(";", 1)[0].trim().toLowerCase();
@@ -702,9 +674,12 @@ async function handleTodoAttachmentsFromInput(event, target) {
     }
 
 function installDriveAttachmentBindings1() {
-    document.querySelectorAll("[data-create-drive]").forEach((button) => {
-      button.addEventListener("click", () => createTodoGoogleDriveFile(button.dataset.createDrive).catch((error) => showNotice(error.message)));
-    });
+    document.addEventListener("click", event => {
+      if (!event.target.closest("[data-google-login-required]")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      showNotice("Za odpiranje potrebuješ Google račun. Shrani spremembe, se odjavi in se v Ure prijavi z Googlom. Dostop do datoteke določa njen lastnik v Google Drivu.");
+    }, true);
     $("showTodoDriveLink").addEventListener("click", () => {
       $("todoFormAttachmentMenu").open = false;
       $("todoFormDriveLinkPanel").classList.remove("hidden");

@@ -68,7 +68,9 @@ test("personal LAN passwords: role checks, sessions, disabled users, rotation, s
     assert.equal(login.status, 200, login.body);
     const workerHeaders = { ...lan, Cookie: login.headers["set-cookie"][0], "X-CSRF-Token": JSON.parse(login.body).csrfToken };
     assert.equal((await call(route, { password }, workerHeaders, "PUT")).status, 403);
-    assert.equal((await call("/api/me", undefined, workerHeaders, "GET")).status, 200);
+    const lanMe = await call("/api/me", undefined, workerHeaders, "GET");
+    assert.equal(lanMe.status, 200);
+    assert.equal(JSON.parse(lanMe.body).googleSignedIn, false);
     const changed = "Drugo-QA-osebno-geslo";
     assert.equal((await call(route, { password: changed }, bossHeaders, "PUT")).status, 200);
     assert.equal((await call("/api/me", undefined, workerHeaders, "GET")).status, 401);
@@ -1358,6 +1360,7 @@ test("produkcijska lokalna podporna prijava zahteva zaupanja vreden LAN proxy", 
     const me = await request(port, "/api/me", { headers: { ...lanHeaders, Cookie: cookie } });
     assert.equal(me.status, 200, me.body);
     assert.equal(JSON.parse(me.body).user.id, "bojan");
+    assert.equal(JSON.parse(me.body).googleSignedIn, false);
   } finally {
     child.kill("SIGTERM");
     await fs.rm(dataDir, { recursive: true, force: true });

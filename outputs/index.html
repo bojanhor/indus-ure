@@ -2541,6 +2541,13 @@
       overflow-wrap: anywhere;
     }
 
+    button.todo-drive-file-link {
+      padding: 0;
+      border: 0;
+      background: transparent;
+      text-align: left;
+    }
+
     .todo-drive-file-link:hover,
     .todo-drive-file-link:focus-visible {
       text-decoration: underline;
@@ -7548,6 +7555,7 @@ const state = {
       expandedTodoIds: new Set(),
       token: "",
       csrfToken: "",
+      googleSignedIn: false,
       sessionExpiresAt: 0,
       offlineMode: false,
       syncRevision: 0,
@@ -7636,12 +7644,10 @@ const {
     createLocalUuid: (...args) => createLocalUuid(...args),
     createPdfThumbnailSafely: (...args) => createPdfThumbnailSafely(...args),
     escapeHtml: (...args) => escapeHtml(...args),
-    findTodoClient: (...args) => findTodoClient(...args),
     isNewTodoCreationDialog: (...args) => isNewTodoCreationDialog(...args),
     isPdfAttachment: (...args) => isPdfAttachment(...args),
     isSupportedImageFile: (...args) => isSupportedImageFile(...args),
     isVideoAttachment: (...args) => isVideoAttachment(...args),
-    normalizeClientName: (...args) => normalizeClientName(...args),
     openAttachmentPreview: (...args) => openAttachmentPreview(...args),
     openPhotoEditor: (...args) => openPhotoEditor(...args),
     refreshSessionSecurityContext: (...args) => refreshSessionSecurityContext(...args),
@@ -8529,11 +8535,16 @@ function finishQuickCreateLink() {
       window.setTimeout(() => location.replace(destination), 0);
     }
 
-function applyQuickCreateSnapshot(data) {
-      if (!data?.user?.id) throw new Error("Začetnih podatkov ni bilo mogoče prebrati.");
+function applySessionContext(data) {
       state.token = "cookie";
       state.csrfToken = data.csrfToken || "";
       state.sessionExpiresAt = Number(data.sessionExpiresAt || 0);
+      state.googleSignedIn = data.googleSignedIn === true;
+    }
+
+function applyQuickCreateSnapshot(data) {
+      if (!data?.user?.id) throw new Error("Začetnih podatkov ni bilo mogoče prebrati.");
+      applySessionContext(data);
       state.syncRevision = Number(data.syncRevision || 0);
       state.lastServerSyncAt = new Date().toISOString();
       state.offlineMode = false;
@@ -8783,6 +8794,7 @@ function recoverExpiredSession() {
       sessionRecoveryPromise = (async () => {
         rememberSessionRecoveryUiState();
         state.token = "";
+        state.googleSignedIn = false;
         state.csrfToken = "";
         const lastAttempt = Number(sessionStorage.getItem(automaticLoginAttemptKey) || 0);
         if (lastAttempt && Date.now() - lastAttempt < automaticLoginRetryDelayMs) {
@@ -9226,6 +9238,7 @@ async function activateOfflineSnapshot() {
       state.sessionExpiresAt = Number(snapshot.sessionExpiresAt || 0);
       state.syncRevision = Number(snapshot.syncRevision || 0);
       state.token = "offline";
+      state.googleSignedIn = false;
       state.csrfToken = "";
       state.offlineMode = true;
       initializeWorkContext();
@@ -9421,9 +9434,7 @@ async function flushOfflineTodoQueue() {
 
 async function refreshSessionSecurityContext() {
       const me = await api("/api/me", { recoverSession: false, csrfRetried: true });
-      state.token = "cookie";
-      state.csrfToken = me.csrfToken || "";
-      state.sessionExpiresAt = Number(me.sessionExpiresAt || 0);
+      applySessionContext(me);
       // Renewing authentication does not mean the displayed data was refreshed.
       state.lastServerSyncAt = new Date().toISOString();
       state.backgroundSessionLoginRequired = false;
@@ -9553,9 +9564,7 @@ async function refreshGoogleDriveConnectionStatus() {
 
 function applyLightweightSession(data, users = []) {
       if (!data?.user?.id) throw new Error("Začetnih podatkov ni bilo mogoče prebrati.");
-      state.token = "cookie";
-      state.csrfToken = data.csrfToken || "";
-      state.sessionExpiresAt = Number(data.sessionExpiresAt || 0);
+      applySessionContext(data);
       state.syncRevision = Number(data.syncRevision || 0);
       state.lastServerSyncAt = new Date().toISOString();
       state.offlineMode = false;
@@ -9567,9 +9576,7 @@ function applyLightweightSession(data, users = []) {
 
 function applyBootstrapSnapshot(data, { preserveTodoMutations = false, todoRevision = state.todoRevision, todoSnapshotWasStable = state.todoMutationPending === 0 } = {}) {
       if (!data?.user?.id) throw new Error("Začetnih podatkov ni bilo mogoče prebrati.");
-      state.token = "cookie";
-      state.csrfToken = data.csrfToken || "";
-      state.sessionExpiresAt = Number(data.sessionExpiresAt || 0);
+      applySessionContext(data);
       state.lastServerSyncAt = new Date().toISOString();
       state.offlineMode = false;
       state.user = data.user;
@@ -9714,6 +9721,7 @@ async function boot() {
         if (openedOffline) return;
         if (error?.status !== 401) { showStartupFailure(error); return; }
         state.token = "";
+        state.googleSignedIn = false;
         state.csrfToken = "";
         state.offlineMode = false;
         // Only signed-out launches need this request. The server, not the URL
@@ -9733,9 +9741,7 @@ async function reconnectAfterOffline() {
       }
       try {
         const me = await api("/api/me", { recoverSession: false });
-        state.token = "cookie";
-        state.csrfToken = me.csrfToken || "";
-        state.sessionExpiresAt = Number(me.sessionExpiresAt || 0);
+        applySessionContext(me);
         state.lastServerSyncAt = new Date().toISOString();
         state.user = me.user;
         state.offlineMode = false;
@@ -15398,6 +15404,7 @@ $("logoutBtn").addEventListener("click", async () => {
       }
       await clearOfflineUserData(userId).catch(() => {});
       state.token = "";
+      state.googleSignedIn = false;
       state.csrfToken = "";
       state.user = null;
       try { sessionStorage.setItem("indus-ure-explicit-logout", "1"); } catch {}

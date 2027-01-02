@@ -482,10 +482,6 @@
       "canManageTodo",
       "getFocusedPgStore",
       "getPgStore",
-      "googleClient",
-      "googleDriveOwner",
-      "googleDriveTasksReady",
-      "googleDriveTokenAvailable",
       "pendingAttachmentMap",
       "readRequestDb",
       "requireUser",
@@ -527,23 +523,11 @@
         "writable": false
       },
       {
-        "name": "GOOGLE_DRIVE_OWNER_EMAIL",
-        "writable": false
-      },
-      {
-        "name": "GOOGLE_DRIVE_TASKS_FOLDER_ID",
-        "writable": false
-      },
-      {
         "name": "GOOGLE_REDIRECT_URI",
         "writable": false
       },
       {
         "name": "IMAGE_PROCESSOR",
-        "writable": false
-      },
-      {
-        "name": "INDUS_GOOGLE_APP_ID",
         "writable": false
       },
       {
@@ -611,7 +595,6 @@
     ],
     "originalFunctions": [
       "pruneUnusedTodoAttachments",
-      "createManagedGoogleDriveFile",
       "cleanDriveUploadName",
       "videoMimeType",
       "limitIncomingVideoStream",
@@ -786,12 +769,10 @@
       "createLocalUuid",
       "createPdfThumbnailSafely",
       "escapeHtml",
-      "findTodoClient",
       "isNewTodoCreationDialog",
       "isPdfAttachment",
       "isSupportedImageFile",
       "isVideoAttachment",
-      "normalizeClientName",
       "openAttachmentPreview",
       "openPhotoEditor",
       "refreshSessionSecurityContext",
@@ -843,7 +824,6 @@
       "todoDriveFileLabel",
       "renderTodoDriveFilesHtml",
       "renderTodoFormDriveFiles",
-      "createTodoGoogleDriveFile",
       "todoVideoMimeType",
       "isTodoVideoFile",
       "setTodoVideoUploadStatus",

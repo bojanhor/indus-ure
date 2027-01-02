@@ -539,6 +539,15 @@ function sessionTokenHash(token) {
   return crypto.createHash("sha256").update(String(token || "")).digest("hex");
 }
 
+// An address in the directory (or a connected Drive account) is not evidence
+// of how this particular user signed in. Legacy unmarked sessions stay valid
+// for Ure, but cannot be treated as Google sessions.
+function googleSignedIn(session, user) {
+  return Boolean(user?.id && user.active !== false && session?.userId === user.id
+    && session.expiresAt > Date.now() && session.authMethod === "google"
+    && session.googleLoginEmail && session.googleLoginEmail === String(user.email || "").toLowerCase());
+}
+
 function createSession(db, userId, now = Date.now()) {
   const token = crypto.randomBytes(32).toString("hex");
   if (!db.sessions || typeof db.sessions !== "object" || Array.isArray(db.sessions)) db.sessions = {};
@@ -5529,6 +5538,7 @@ async function handleApi(req, res) {
       }
       clearLocalTestLoginFailures(req);
       const sessionToken = createSession(db, user.id);
+      db.sessions[sessionTokenHash(sessionToken)].authMethod = LOCAL_TEST_MODE ? "test" : "lan-support";
       await writeDbAsync(db);
       setSessionCookie(req, res, sessionToken);
       sendJson(res, 200, { ok: true, user: publicUser(user), csrfToken: db.sessions[sessionTokenHash(sessionToken)]?.csrfToken || "" });
@@ -5797,6 +5807,11 @@ async function handleApi(req, res) {
           return;
         }
         const sessionToken = createSession(db, user.id);
+        if (profile.data.verified_email === true && email) {
+          const session = db.sessions[sessionTokenHash(sessionToken)];
+          session.authMethod = "google";
+          session.googleLoginEmail = email;
+        }
         await writeDbAsync(db);
         scheduleAuditLog({
           actor: user,
@@ -5890,6 +5905,7 @@ async function handleApi(req, res) {
       if (!user) return;
       sendJson(res, 200, {
         user: publicUser(user),
+        googleSignedIn: googleSignedIn(req.indusSession, user),
         csrfToken: req.indusSession?.csrfToken || "",
         sessionExpiresAt: req.indusSession?.expiresAt || 0,
         syncRevision: Number(req.indusDb?.syncRevision || 0)
@@ -5923,6 +5939,7 @@ async function handleApi(req, res) {
         }));
       const snapshot = {
         user: publicUser(user),
+        googleSignedIn: googleSignedIn(req.indusSession, user),
         csrfToken: req.indusSession?.csrfToken || "",
         sessionExpiresAt: req.indusSession?.expiresAt || 0,
         syncRevision: Number(db.syncRevision || 0),
@@ -5966,6 +5983,7 @@ async function handleApi(req, res) {
         : quickCreateBootstrapFromDb(await readDbAsync(), user);
       sendJson(res, 200, {
         user: publicUser(user),
+        googleSignedIn: googleSignedIn(req.indusSession, user),
         csrfToken: req.indusSession?.csrfToken || "",
         sessionExpiresAt: req.indusSession?.expiresAt || 0,
         syncRevision: Number(req.indusDb?.syncRevision || 0),
@@ -8712,10 +8730,6 @@ const {
     canManageTodo: (...args) => canManageTodo(...args),
     getFocusedPgStore: (...args) => getFocusedPgStore(...args),
     getPgStore: (...args) => getPgStore(...args),
-    googleClient: (...args) => googleClient(...args),
-    googleDriveOwner: (...args) => googleDriveOwner(...args),
-    googleDriveTasksReady: (...args) => googleDriveTasksReady(...args),
-    googleDriveTokenAvailable: (...args) => googleDriveTokenAvailable(...args),
     pendingAttachmentMap: (...args) => pendingAttachmentMap(...args),
     readRequestDb: (...args) => readRequestDb(...args),
     requireUser: (...args) => requireUser(...args),
@@ -8734,11 +8748,8 @@ const {
       get fsp() { return fsp; },
       get GOOGLE_CLIENT_ID() { return GOOGLE_CLIENT_ID; },
       get GOOGLE_CLIENT_SECRET() { return GOOGLE_CLIENT_SECRET; },
-      get GOOGLE_DRIVE_OWNER_EMAIL() { return GOOGLE_DRIVE_OWNER_EMAIL; },
-      get GOOGLE_DRIVE_TASKS_FOLDER_ID() { return GOOGLE_DRIVE_TASKS_FOLDER_ID; },
       get GOOGLE_REDIRECT_URI() { return GOOGLE_REDIRECT_URI; },
       get IMAGE_PROCESSOR() { return IMAGE_PROCESSOR; },
-      get INDUS_GOOGLE_APP_ID() { return INDUS_GOOGLE_APP_ID; },
       get MAX_TODO_IMAGE_BYTES() { return MAX_TODO_IMAGE_BYTES; },
       get MAX_VIDEO_BYTES() { return MAX_VIDEO_BYTES; },
       get MAX_PDF_BYTES() { return config().uploads.pdfMaxMb * 1048576; },

@@ -20,6 +20,60 @@ async function newTask(page, title) {
   return page.locator("#todoFormPhotoList .todo-form-photo-row");
 }
 
+test("Docs and Sheets remain external links after saving and reopening a task", async ({ page, context }) => {
+  const title = "Zunanji povezavi do dokumenta in preglednice";
+  const urls = [
+    "https://docs.google.com/document/d/qa_document_123/edit?usp=sharing",
+    "https://docs.google.com/spreadsheets/d/qa_sheet_123/edit#gid=42"
+  ];
+  const requests = [];
+  await context.route(/^https:\/\/docs\.google\.com\//, route => {
+    requests.push(route.request().url());
+    return route.fulfill({ contentType: "text/html", body: "<title>Local test destination</title>" });
+  });
+  await newTask(page, title);
+  await expect(page.locator("[data-create-drive]")).toHaveCount(0);
+  for (const url of urls) {
+    await page.locator("#todoFormAttachmentMenu summary").click();
+    await page.locator("#showTodoDriveLink").click();
+    await page.locator("#todoFormDriveLink").fill(url);
+    await page.locator("#addTodoDriveLink").click();
+  }
+  await page.locator("#saveTodoDialog").click();
+  await expect(page.locator("#todoDialog")).toBeHidden();
+  await page.locator(".todo-item", { hasText: title }).first().locator(".edit-todo").click();
+  const restricted = page.locator("#todoFormDriveFileList [data-google-login-required]");
+  await expect(restricted).toHaveCount(2);
+  for (const button of await restricted.all()) {
+    await button.click();
+    await expect(page.locator("#todoDialog .modal-global-notice")).toContainText("v Ure prijavi z Googlom");
+  }
+  await expect(page.locator("#todoFormDriveFileList a")).toHaveCount(0);
+  expect(context.pages()).toHaveLength(1);
+  expect(requests).toEqual([]);
+  await page.locator("#saveTodoDialog").click();
+  await expect(page.locator("#todoDialog")).toBeHidden();
+
+  // Only simulate the server session indicator; no real OAuth or Drive request.
+  await page.route(/\/api\/(me|bootstrap)(\?|$)/, async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    await route.fulfill({ response, json: { ...json, googleSignedIn: true } });
+  });
+  await page.reload();
+  await page.locator(".todo-item", { hasText: title }).first().locator(".edit-todo").click();
+  const links = page.locator("#todoFormDriveFileList a");
+  await expect(links).toHaveCount(2);
+  expect(requests).toEqual([]);
+  for (const [i, url] of urls.entries()) {
+    await expect(links.nth(i)).toHaveAttribute("href", url);
+    const [opened] = await Promise.all([context.waitForEvent("page"), links.nth(i).click()]);
+    await expect(opened).toHaveTitle("Local test destination");
+    await opened.close();
+  }
+  expect(requests).toHaveLength(2);
+});
+
 // Hold the response, not the UI, so typing can race with a real upload completion.
 async function holdFirst(page, kind, respond) {
   let release;

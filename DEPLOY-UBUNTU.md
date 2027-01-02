@@ -107,10 +107,29 @@ BACKUP_DIR=/var/backups/indus-ure/offsite
 ```
 
 Google OAuth client potrebuje redirect URL natanko
-`https://ure.indus.si/api/google/callback`. Drive omogoča recovery kopije in
-ustvarjanje Dokumentov/Preglednic (za slednje `GOOGLE_DRIVE_TASKS_FOLDER_ID`).
-Gmail omogoča poročila in osnutke obračunov. Dokumenti/Preglednice so pripeti
-kot zunanje povezave. Slike, PDF-ji in videi ostanejo zasebni v `MEDIA_DIR`.
+`https://ure.indus.si/api/google/callback`. Drive omogoča recovery kopije,
+Gmail pa poročila in osnutke obračunov. Obstoječa povezava računa še vedno
+preverja nastavitev `GOOGLE_DRIVE_TASKS_FOLDER_ID`; to ne vklopi ustvarjanja
+Google Dokumentov ali Preglednic. Ure sprejmejo samo zunanje povezave.
+Slike, PDF-ji in videi ostanejo zasebni v `MEDIA_DIR`.
+
+Pri pripenjanju povezave Ure ne ustvarijo datoteke in ne berejo ali spreminjajo
+pravic v Drivu. Stari `POST /api/todos/drive-files` po prijavi vrne HTTP 410.
+Povezave so lahko tudi v PDF-ju za stranko. Ogled in urejanje določa Drive,
+vključno s pravicami, podedovanimi od map. Za zaseben ogled preveri dostop
+do izvirnika in nadrejenih map v Drivu. Prijava v Ure ne spremeni javne
+povezave v zasebno in prejemniku sama po sebi ne dodeli dostopa.
+
+V vmesniku Ur se pripet Dokument ali Preglednica odpre v novem zavihku samo
+pri veljavni seji aktivnega uporabnika, ki se je v Ure prijavil z Googlom.
+Strežnik ob prijavi preveri `verified_email` iz Google OAuth in ob branju
+seje preveri še ujemanje uporabnika in e-naslova. Vmesnik dobi le oznako
+`googleSignedIn`. LAN, podporna in testna prijava, delo brez povezave ter
+stare seje brez oznake ob kliku prikažejo navodilo za prijavo z Googlom.
+Stare seje ostanejo veljavne za ostalo delo. Uporabnik naj najprej shrani
+spremembe ter se odjavi in znova prijavi z Googlom. To je obvestilo v
+vmesniku, ne omejitev neposrednega URL-ja ali povezav v izvoženem PDF-ju.
+
 Servisna LAN prijava ne zahteva Google preusmeritve; omogočanje in omejitve
 so v OPERATIONS.md. Javna prijava z geslom ostaja izključena.
 

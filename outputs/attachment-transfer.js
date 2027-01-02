@@ -10,10 +10,6 @@ function createAttachmentTransfer({
   canManageTodo,
   getFocusedPgStore,
   getPgStore,
-  googleClient,
-  googleDriveOwner,
-  googleDriveTasksReady,
-  googleDriveTokenAvailable,
   pendingAttachmentMap,
   readRequestDb,
   requireUser,
@@ -41,74 +37,6 @@ function pruneUnusedTodoAttachments(db) {
     changed = true;
   }
   return changed;
-}
-
-async function createManagedGoogleDriveFile(req, db, actor, input = {}) {
-  if (!googleDriveTasksReady()) {
-    throw new Error("Google Dokumenti niso nastavljeni: manjka mapa ali Bojanov e-naslov v okolju strežnika.");
-  }
-  const owner = googleDriveOwner(db);
-  if (!googleDriveTokenAvailable(owner)) {
-    throw new Error("Bojan mora najprej v Nastavitvah povezati Google Dokumente in preglednice.");
-  }
-  const kind = input.kind === "spreadsheet" ? "spreadsheet" : input.kind === "document" ? "document" : "";
-  if (!kind) throw new Error("Izberi Google Dokument ali Google Preglednico.");
-  const title = String(input.title || "").trim();
-  if (!title) throw new Error("Najprej vpiši ime opravila.");
-  const client = String(input.client || "").trim();
-  const name = [client, title].filter(Boolean).join(" - ").slice(0, 180);
-  const { google } = require("googleapis");
-  const drive = google.drive({ version: "v3", auth: googleClient(req, owner.google.tokens) });
-  const mimeType = kind === "document"
-    ? "application/vnd.google-apps.document"
-    : "application/vnd.google-apps.spreadsheet";
-  let created = null;
-  try {
-    const response = await drive.files.create({
-      requestBody: {
-        name,
-        mimeType,
-        parents: [moduleValues.GOOGLE_DRIVE_TASKS_FOLDER_ID],
-        appProperties: {
-          indusApp: moduleValues.INDUS_GOOGLE_APP_ID,
-          indusResource: "task-attachment"
-        }
-      },
-      fields: "id,name,mimeType,webViewLink,parents,owners(emailAddress),driveId"
-    });
-    created = response.data;
-    await drive.permissions.create({
-      fileId: created.id,
-      requestBody: { type: "anyone", role: "reader", allowFileDiscovery: false },
-      fields: "id,type,role"
-    });
-    const ownedByBojan = (created.owners || []).some((item) => String(item.emailAddress || "").toLowerCase() === moduleValues.GOOGLE_DRIVE_OWNER_EMAIL);
-    const inConfiguredFolder = (created.parents || []).includes(moduleValues.GOOGLE_DRIVE_TASKS_FOLDER_ID);
-    if (!created.id || !created.webViewLink || created.driveId || !ownedByBojan || !inConfiguredFolder) {
-      throw new Error("Google datoteke ni bilo mogoče ustvariti kot Bojanovo datoteko v izbrani mapi.");
-    }
-    return {
-      id: moduleValues.crypto.randomUUID(),
-      kind,
-      fileId: created.id,
-      url: created.webViewLink,
-      name: String(created.name || name).slice(0, 180),
-      managed: true,
-      ownerEmail: moduleValues.GOOGLE_DRIVE_OWNER_EMAIL,
-      createdBy: actor.id,
-      createdByName: actor.name,
-      createdAt: new Date().toISOString()
-    };
-  } catch (error) {
-    if (created?.id) {
-      try {
-        await drive.files.delete({ fileId: created.id });
-      } catch (cleanupError) {
-        console.warn(`Google osnutka ${created.id} ni bilo mogoče odstraniti: ${cleanupError.message || cleanupError}`);
-      }
-    }
-    throw error;
-  }
 }
 
 function cleanDriveUploadName(value) {

@@ -11,6 +11,7 @@ const { Readable, Transform } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 const manifest = require("../outputs/module-manifest.json");
 const { createAttachmentTransfer } = require("../outputs/attachment-transfer");
+const { startIsolatedTestApp, TEST_PASSWORD } = require("./e2e/test-app.cjs");
 
 function factoryFor(item) {
   const file = path.join(__dirname, "../outputs", `${item.name}.js`);
@@ -70,6 +71,53 @@ test("feature HTTP handlers stop at authentication and never mutate on a denied 
     assert.equal(await factoryFor(item)(deps)[handler]({ method }, {}, new URL(`http://localhost${route}`)), true);
     assert.equal(checked, 1, route);
   }
+});
+
+test("task attachments have no Drive creation or sharing code, even in unused helpers", () => {
+  for (const file of ["server.js", "attachment-transfer.js", "attachment-model.js", "editor/media-upload.js", "index.html"]) {
+    const source = fs.readFileSync(path.join(__dirname, "../outputs", file), "utf8");
+    const write = /\b(?:files|documents|spreadsheets)\s*\.\s*(?:create|copy)\s*\(|\bpermissions\s*\.\s*(?:create|insert|update|patch|delete)\s*\(|\btype\s*:\s*["']anyone["']/;
+    assert.equal(write.test(source), false, file + " must not create Drive files or change sharing");
+    if (file === "editor/media-upload.js" || file === "index.html") {
+      assert.equal(/data-create-drive|\/api\/todos\/drive-files/.test(source), false, file + " must only accept pasted links");
+    }
+  }
+});
+
+test("HTTP: retired Drive creation requires login, returns 410, and external Docs and Sheets links stay unmanaged", async t => {
+  const app = await startIsolatedTestApp();
+  t.after(() => app.stop());
+  const post = (route, body, headers = {}) => fetch(app.baseUrl + route, {
+    method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body)
+  });
+  const route = "/api/todos/drive-files";
+  const title = "Synthetic external links";
+  const links = [
+    { kind: "document", url: "https://docs.google.com/document/d/test_document_123/edit?usp=sharing" },
+    { kind: "spreadsheet", url: "https://docs.google.com/spreadsheets/d/test_spreadsheet_123/edit#gid=42" }
+  ];
+  const login = await post("/api/test-login", { userId: "bojan", password: TEST_PASSWORD });
+  assert.equal(login.status, 200);
+  const headers = { Cookie: login.headers.get("set-cookie").split(";")[0], "X-CSRF-Token": (await login.json()).csrfToken };
+  for (const { kind } of links) {
+    const anonymous = await post(route, { title, kind });
+    assert.equal(anonymous.status, 401);
+    const retired = await post(route, { title, kind }, headers);
+    assert.equal(retired.status, 410);
+    assert.equal((await retired.json()).driveFile, undefined);
+  }
+  const saved = await post("/api/todos", {
+    title, status: "open", assigneeIds: ["bojan"],
+    driveFiles: links.map(link => ({ ...link, managed: true, ownerEmail: "fake@example.test" }))
+  }, headers);
+  assert.equal(saved.status, 200);
+  const created = (await saved.json()).todos.find(todo => todo.title === title);
+  assert.ok(created);
+  const read = await fetch(app.baseUrl + "/api/todos/" + encodeURIComponent(created.id), { headers });
+  assert.equal(read.status, 200);
+  const { todo } = await read.json();
+  assert.deepEqual(todo.driveFiles.map(({ kind, url, managed, ownerEmail }) => ({ kind, url, managed, ownerEmail })),
+    links.map(link => ({ ...link, managed: false, ownerEmail: "" })));
 });
 
 async function imageFixture(t, processorError) {
